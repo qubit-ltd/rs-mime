@@ -1,6 +1,6 @@
 # relative git root<TAB>repository URL<TAB>fixed commit SHA
 ../rs-fs	https://github.com/qubit-ltd/rs-fs.git	f988470c0099fc4b744abfb7a75b02acf9520c7b
-../rs-fs-local	https://github.com/qubit-ltd/rs-fs-local.git	266c1cac0d7b0c2c42fa9541b624c851c3d7e9fa
+../rs-fs-local	https://github.com/qubit-ltd/rs-fs-local.git	b68bda864d01b25021fd3f0f73077a1203fd24bf
 ../rs-fs-registry	https://github.com/qubit-ltd/rs-fs-registry.git	85968bddc6938de1ca33b709a47bb5e0d2f693e6
 ../rs-fs-testkit	https://github.com/qubit-ltd/rs-fs-testkit.git	28bf195b8eef9c03d9cb1c5428186758b76aaacd
 ../rs-local-files	https://github.com/qubit-ltd/rs-local-files.git	7dcbd888bafa190745bafcfdfc998345bc641c88
