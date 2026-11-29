@@ -58,12 +58,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-local-files
-          ref: 990205797dda7e5cd2397beeb6b4c40036672a72
+          ref: 7dcbd888bafa190745bafcfdfc998345bc641c88
           path: rs-local-files
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-fs-local
-          ref: 92f6b080a0c92e34edca73b132b6abe96264a8bd
+          ref: 266c1cac0d7b0c2c42fa9541b624c851c3d7e9fa
           path: rs-fs-local
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
