@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-fs-local
-          ref: 975f44ebc983cb9fd5eeb6a94b1a64606a9fdddf
+          ref: 92f6b080a0c92e34edca73b132b6abe96264a8bd
           path: rs-fs-local
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
