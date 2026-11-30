@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-magika
-          ref: 4aab7b4889d2ee3c03373b3a186f56c91412f7d6
+          ref: 26711f9baa379645b794d49b4f69ccca13fb9ca3
           path: rs-magika
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -48,27 +48,27 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-fs
-          ref: 2d725c9b3bd0926dbbaf77428ab3596b08af0a47
+          ref: be3d2a76f68e8748bea8242c4e9c1ae9f5ea4b71
           path: rs-fs
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-fs-registry
-          ref: be7c9c956829d8b48061b78f02b9a04972a61f54
+          ref: 85968bddc6938de1ca33b709a47bb5e0d2f693e6
           path: rs-fs-registry
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-local-files
-          ref: d5b10f9ad16257c6831958e3647c8e59139d15b0
+          ref: d8aa9ad4870b2b12373803a6aad372d0f9ec4ef8
           path: rs-local-files
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-fs-local
-          ref: 1b902f5258a09b6fcc497671c9ff5d333a3b58fe
+          ref: 2172aba50b83da593d0b8b7d747ec013984e4335
           path: rs-fs-local
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-fs-testkit
-          ref: 28bf195b8eef9c03d9cb1c5428186758b76aaacd
+          ref: 29cf8537c9c4245a696f08740e3ddf0c82e01744
           path: rs-fs-testkit
       - name: Prepare pinned local path dependencies
         working-directory: rs-mime
