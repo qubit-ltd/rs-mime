@@ -70,6 +70,8 @@ jobs:
           repository: qubit-ltd/rs-fs-testkit
           ref: 28bf195b8eef9c03d9cb1c5428186758b76aaacd
           path: rs-fs-testkit
+      - name: Prepare pinned local path dependencies
+        run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Install Rust
         run: rustup toolchain install 1.94.0 --profile minimal
       - name: Download and verify ONNX Runtime 1.24.2

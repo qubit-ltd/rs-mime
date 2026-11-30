@@ -77,7 +77,7 @@ qubit-mime = "^0.22"
 ```toml
 [dependencies]
 qubit-mime = "^0.22"
-qubit-config = "0.15"
+qubit-config = "0.16"
 qubit-spi = "0.14"
 ```
 
@@ -147,7 +147,7 @@ classifier。
 ```toml
 [dependencies]
 qubit-mime = "^0.22"
-qubit-config = "0.15"
+qubit-config = "0.16"
 qubit-spi = "0.14"
 ```
 

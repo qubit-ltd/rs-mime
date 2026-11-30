@@ -316,9 +316,7 @@ dependencies = [
 
 [[package]]
 name = "qubit-config"
-version = "0.15.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb000f21a0058a0f714c3361e65df32df94589bb947e453bc867c7bf7cc84071"
+version = "0.16.0"
 dependencies = [
  "qubit-budget",
  "qubit-datatype",
@@ -334,9 +332,7 @@ dependencies = [
 
 [[package]]
 name = "qubit-datatype"
-version = "0.15.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2232ddc2317412734785a9cb6e8d17050595c950cdfb4b079e80f7133d45ecc"
+version = "0.16.0"
 dependencies = [
  "qubit-budget",
  "qubit-json",
@@ -461,9 +457,7 @@ checksum = "89e16644d9ad9d6eafa3216b8a1d50db0cec09ef364f6cbd082ff49ea87bf154"
 
 [[package]]
 name = "qubit-value"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c61cce1fd9f368784d38ca6500f94524513ab720f0720514b718be96c0d8f95e"
+version = "0.14.0"
 dependencies = [
  "qubit-budget",
  "qubit-datatype",

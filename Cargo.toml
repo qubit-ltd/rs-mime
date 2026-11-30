@@ -46,8 +46,8 @@ qubit-fs = { version = "^0.4", path = "../rs-fs", default-features = false, feat
 
 qubit-codec-misc = "^0.8"
 qubit-command = { version = "^0.11" }
-qubit-config = { version = "^0.15" }
-qubit-datatype = { version = "^0.15", default-features = false, features = ["converter"] }
+qubit-config = { version = "^0.16", path = "../rs-config" }
+qubit-datatype = { version = "^0.16", path = "../rs-datatype", default-features = false, features = ["converter"] }
 qubit-local-files = { version = "^0.6", path = "../rs-local-files" }
 qubit-spi = "^0.14"
 

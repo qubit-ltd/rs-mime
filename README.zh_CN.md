@@ -175,7 +175,7 @@ Provider 依赖对应的可执行文件，也可能因命令不可用、超时�
 ```toml
 [dependencies]
 qubit-mime = "^0.22"
-qubit-config = "0.15"
+qubit-config = "0.16"
 qubit-spi = "0.14"
 ```
 
