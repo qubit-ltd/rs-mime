@@ -71,6 +71,7 @@ jobs:
           ref: 28bf195b8eef9c03d9cb1c5428186758b76aaacd
           path: rs-fs-testkit
       - name: Prepare pinned local path dependencies
+        working-directory: rs-mime
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Install Rust
         run: rustup toolchain install 1.94.0 --profile minimal
@@ -88,7 +89,7 @@ jobs:
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/onnxruntime/onnxruntime/capi:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
       - name: Record pinned source graph
         run: |
-          for repo in rs-mime rs-magika rs-operation rs-fs rs-fs-registry rs-local-files rs-fs-local rs-fs-testkit; do
+          for repo in rs-mime rs-magika rs-operation rs-fs rs-fs-registry rs-local-files rs-fs-local rs-fs-testkit rs-config; do
             printf '%s ' "$repo"
             git -C "$repo" rev-parse HEAD
           done

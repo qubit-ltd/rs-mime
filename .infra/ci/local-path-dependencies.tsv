@@ -1,4 +1,7 @@
 # relative git root<TAB>repository URL<TAB>fixed commit SHA
+../rs-config	https://github.com/qubit-ltd/rs-config.git	d3238f9efafc82ee43fef5d4bae129ca9c4def88
+../rs-value	https://github.com/qubit-ltd/rs-value.git	d594b41926777497bb194e1f19c2fe546648c01e
+../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	d536eca31db43939bde8ce0ec3503fcb5daa237f
 ../rs-fs	https://github.com/qubit-ltd/rs-fs.git	f988470c0099fc4b744abfb7a75b02acf9520c7b
 ../rs-fs-local	https://github.com/qubit-ltd/rs-fs-local.git	1b902f5258a09b6fcc497671c9ff5d333a3b58fe
 ../rs-fs-registry	https://github.com/qubit-ltd/rs-fs-registry.git	85968bddc6938de1ca33b709a47bb5e0d2f693e6
