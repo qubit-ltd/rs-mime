@@ -282,111 +282,13 @@ crate 通过 `qubit_spi::submit_sync_provider!` 向
 均已发布。2026-11-24 的独立 registry manifest 检查确认 `qubit-mime` 0.22.0
 尚未发布，因此当时还不满足该前提。版本发布齐全前，请使用下方固定源码组合。
 
-### 固定源码接入 Magika
+### 固定源码应用接入 Magika
 
-consumer fixture 与新应用使用两个相互独立的源码布局。下表记录的是早期验收所用的
-历史 fixture 源码组合，不代表当前 CI 源码图。历史应用布局应先将 Magika 检出到
-`d1f213ec3a5fa35a0aa15ad6ee9a7ee233e0b48f`，再准备其固定的兄弟依赖。
-将 fixture 仓库放在单独的 `fixture-root/` 目录下：
-
-```text
-fixture-root/
-├── rs-magika/
-├── rs-mime/
-├── rs-operation/
-├── rs-fs/
-├── rs-fs-local/
-├── rs-fs-testkit/
-├── rs-fs-registry/
-└── rs-local-files/
-```
-
-| 仓库 | 历史 Fixture revision |
-| --- | --- |
-| `rs-mime` | `c05273cb8ac7ff8bb22d96c4385e38fb12b99d63` |
-| `rs-magika` | `d78dd23a1b849ff8a3e3cbfcdd97def889ce0a7b`（仅用于 fixture）|
-| `rs-operation` | `2821f739c996250fa9cfe33a86efc54c2fab6373` |
-| `rs-fs` | `c7ea1d035498aa633f4f3c04d90fdb5d4b73de97` |
-| `rs-fs-local` | `3bf4275ed601e39fdbf8532f9d80d563d9cc7182` |
-| `rs-fs-registry` | `df6c8b7ce45495995c0b0ab9d64e14d0b41a8b1c` |
-| `rs-fs-testkit` | `28bf195b8eef9c03d9cb1c5428186758b76aaacd` |
-| `rs-local-files` | `5b52230e0af2997fadc45b5ff48be65b0ca5a70d` |
-
-逐个 clone 仓库并检出对应的 fixture revision。例如：
-
-```bash
-git clone https://github.com/qubit-ltd/rs-mime.git
-git -C rs-mime checkout --detach c05273cb8ac7ff8bb22d96c4385e38fb12b99d63
-git clone https://github.com/qubit-ltd/rs-magika.git
-git -C rs-magika checkout --detach d78dd23a1b849ff8a3e3cbfcdd97def889ce0a7b
-```
-
-其余仓库按表中 revision 检出。要核对 fixture 布局的 MIME 锁定数据，请在
-`fixture-root/rs-mime` 中运行 MIME 准备检查：
-
-```bash
-cd fixture-root/rs-mime
-./.infra/bin/prepare-local-path-dependencies.sh --check-locked
-```
-
-#### 当前 CI fixture
-
-当前 workflow 使用触发 CI 的这份 `rs-mime` checkout，并将
-[`rs-magika` 固定到远端可检出的提交 `47c174a44de8b48a7fee995f6df03a7d26f51db3`](https://github.com/qubit-ltd/rs-magika/commit/47c174a44de8b48a7fee995f6df03a7d26f51db3)。
-其余兄弟仓库仍使用workflow `.github/workflows/magika-consumer.yml`中固定的版本。
-运行下方命令前，请准备独立的 `current-fixture-root/` sibling 布局：将包含本指南的当前
-`rs-mime` checkout 放在 `current-fixture-root/rs-mime`，并把兄弟仓库检出到 workflow
-指定的固定提交。不要复用上方用于历史复现的 `fixture-root/`。例如，在
-`current-fixture-root/` 中执行：
-
-```bash
-git clone https://github.com/qubit-ltd/rs-magika.git
-git -C rs-magika checkout --detach 47c174a44de8b48a7fee995f6df03a7d26f51db3
-```
-
-其余兄弟仓库使用 workflow 中的固定提交：`rs-operation`
-`893bcf6c7efb397cc8fac2f7fe18fb5e87017e63`、`rs-fs`
-`c7ea1d035498aa633f4f3c04d90fdb5d4b73de97`、`rs-fs-registry`
-`df6c8b7ce45495995c0b0ab9d64e14d0b41a8b1c`、`rs-local-files`
-`80d4357b354f572e695f0c17ac1182f0aaad22c0`、`rs-fs-local`
-`3bf4275ed601e39fdbf8532f9d80d563d9cc7182`、`rs-fs-testkit`
-`28bf195b8eef9c03d9cb1c5428186758b76aaacd`。此源码图中的 `rs-mime` 使用当前
-checkout，不绑定固定 SHA。
-
-当前 MIME checkout 中的 fixture manifest
-(`tests/fixtures/magika_inventory_consumer/Cargo.toml`) 和锁文件
-(`tests/fixtures/magika_inventory_consumer/Cargo.lock`) 通过相对路径引用源码：
-`qubit-mime` 指向当前 checkout，`qubit-magika` 和 `qubit-operation` 分别指向同级的
-`rs-magika` 和 `rs-operation`。本指南不固定 MIME 提交；CI 使用触发 workflow 的当前
-checkout，因此不会依赖尚未产生的未来提交。从 `current-fixture-root/rs-mime` 根目录运行下方命令。
-
-workflow 会在两种 feature 模式下检查 `qubit-operation` 只有一个包，并运行显式注册和
-inventory 发现两条消费路径。从 `rs-mime` 根目录可用以下命令检查当前源码图：
-
-```bash
-cargo +1.94.0 metadata --locked --format-version 1 --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml
-cargo +1.94.0 tree --locked --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml -i qubit-operation
-cargo +1.94.0 check --locked --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml
-cargo +1.94.0 run --locked --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml
-cargo +1.94.0 metadata --locked --format-version 1 --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml --features inventory
-cargo +1.94.0 tree --locked --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml --features inventory -i qubit-operation
-cargo +1.94.0 check --locked --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml --features inventory
-cargo +1.94.0 run --locked --manifest-path tests/fixtures/magika_inventory_consumer/Cargo.toml --features inventory
-```
-
-运行 fixture 还需动态加载 ONNX Runtime 1.24.2。将 `ORT_LIBRARY_PATH` 指向共享库；Linux
-用户还需按 workflow 的设置，将库目录加入 `LD_LIBRARY_PATH`。
-
-#### 历史固定源码应用图
-
-新应用接入固定源码时，应另建 `consumer-root/` 布局，并按 Magika 的
-[固定依赖清单](https://github.com/qubit-ltd/rs-magika/blob/d1f213ec3a5fa35a0aa15ad6ee9a7ee233e0b48f/.infra/ci/local-path-dependencies.tsv)
-检出版本；上面的 fixture revisions 仅用于复现 fixture，并不是应用使用的 Magika pins。
-在 `consumer-root/rs-magika` 中，先运行 Magika 的[依赖准备脚本](https://github.com/qubit-ltd/rs-magika/blob/d1f213ec3a5fa35a0aa15ad6ee9a7ee233e0b48f/.infra/bin/prepare-local-path-dependencies.sh)，
-补齐缺少的兄弟 checkout。然后仍从 Magika 仓库根目录运行只读的
-[`check-locked-local-path-dependencies.sh`](https://github.com/qubit-ltd/rs-magika/blob/d1f213ec3a5fa35a0aa15ad6ee9a7ee233e0b48f/.infra/lib/check-locked-local-path-dependencies.sh)，
-核验固定提交和工作区干净状态。脚本会报告提交不符或工作区有未提交改动；请在符合 Magika pins 的独立布局中处理漂移。
-下方应用清单假设位于 `consumer-root/app/Cargo.toml`，兄弟 checkout 按该 Magika 固定依赖清单准备：
+当前消费者集成覆盖由 Magika 仓库维护，见其
+[README consumer fixture](https://github.com/qubit-ltd/rs-magika/tree/9616c553ec9d8369b9a85de605b42bf780de7a2e/tests/fixtures/readme_consumer)。
+独立应用可在自己的 manifest 中依赖 Magika 和 MIME。若使用固定源码 checkout，
+请将其放在应用管理的目录布局中，并遵循 Magika 文档记录的依赖 pins。manifest
+可采用以下结构：
 
 ```toml
 [dependencies]
@@ -403,48 +305,11 @@ qubit-operation = { path = "../rs-operation" }
 inventory = ["qubit-magika/inventory"]
 ```
 
-相对路径以应用的 `Cargo.toml` 所在目录为基准。patch 会让传递依赖中的 crates.io
-`qubit-operation` 也解析到同一份 checkout。普通模式会创建 `ManagedInferenceRuntime` 并显式注册
-`MagikaMimeDetectorProvider`。fixture 直接引用 `qubit_magika` 类型，因此 inventory 模式能链接到其提交项；
-自建应用若没有其它符号引用，也可用 `use qubit_magika as _;` 保留该 crate。随后
-`MimeDetectorRegistry::builtin()` 能发现 `magika`。两种模式的默认选择都仍是 `repository`，应用必须显式选择
-`magika`。完整、可复制的入口见[固定版本中的 consumer fixture](https://github.com/qubit-ltd/rs-mime/blob/c05273cb8ac7ff8bb22d96c4385e38fb12b99d63/tests/fixtures/magika_inventory_consumer/src/main.rs)。
-
-历史 fixture 使用动态加载 ONNX Runtime。安装 1.24.2 共享库，并将 `ORT_LIBRARY_PATH` 指向库文件；
-Linux 还需把库所在目录加入 `LD_LIBRARY_PATH`。
-[固定版本的 consumer workflow](https://github.com/qubit-ltd/rs-mime/blob/c05273cb8ac7ff8bb22d96c4385e38fb12b99d63/.github/workflows/magika-consumer.yml)
-记录了经过校验的 wheel 下载地址和 SHA-256。以下命令用于复现历史固定图；在 `fixture-root/` 中，
-使用该 fixture 自带的锁文件运行：
-
-```bash
-cargo +1.94.0 check --locked --manifest-path rs-mime/tests/fixtures/magika_inventory_consumer/Cargo.toml
-cargo +1.94.0 run --locked --manifest-path rs-mime/tests/fixtures/magika_inventory_consumer/Cargo.toml
-cargo +1.94.0 check --locked --manifest-path rs-mime/tests/fixtures/magika_inventory_consumer/Cargo.toml --features inventory
-cargo +1.94.0 run --locked --manifest-path rs-mime/tests/fixtures/magika_inventory_consumer/Cargo.toml --features inventory
-```
-
-不启用 inventory 的命令走显式注册；启用时走 registry 发现并显式选择 Magika。两条路径都会检查默认 Provider
-仍为 `repository`，并断言 Python 内容识别和 PDF 文件名识别结果。
-
-fixture 自带 `Cargo.lock`。在独立的 `consumer-root/app` 布局中，新建应用通常没有锁文件，
-应先为应用生成；随后以 `app/Cargo.toml` 为 manifest path，分别运行普通和 inventory 配置的
-`check` 与 `run`。也要用同一 manifest 对两种配置运行 `cargo tree -i qubit-operation`；
-每棵树都应只显示一份由 Magika 固定清单指定的 `rs-operation` checkout 中的 `qubit-operation`。
-
-```bash
-cargo +1.94.0 generate-lockfile --manifest-path app/Cargo.toml
-cargo +1.94.0 tree --locked --manifest-path app/Cargo.toml -i qubit-operation
-cargo +1.94.0 tree --locked --manifest-path app/Cargo.toml --features inventory -i qubit-operation
-cargo +1.94.0 check --locked --manifest-path app/Cargo.toml
-cargo +1.94.0 check --locked --manifest-path app/Cargo.toml --features inventory
-cargo +1.94.0 run --locked --manifest-path app/Cargo.toml
-cargo +1.94.0 run --locked --manifest-path app/Cargo.toml --features inventory
-```
-
-两条 `cargo tree` 都应只显示固定 `rs-operation` checkout 中的一份 `qubit-operation`。
-fixture 的 [manifest](https://github.com/qubit-ltd/rs-mime/blob/c05273cb8ac7ff8bb22d96c4385e38fb12b99d63/tests/fixtures/magika_inventory_consumer/Cargo.toml)
-和[锁文件](https://github.com/qubit-ltd/rs-mime/blob/c05273cb8ac7ff8bb22d96c4385e38fb12b99d63/tests/fixtures/magika_inventory_consumer/Cargo.lock)
-可在固定版本中查看，但不会进入 crate package；`.github` 工作流也不打包。
+关闭 inventory 时，显式注册 `MagikaMimeDetectorProvider`。启用 inventory 时，
+`MimeDetectorRegistry::builtin()` 会发现 Magika；默认 Provider 仍是 `repository`，
+因此需要显式选择 `magika`。应用必须保留对 `qubit_magika` 的符号引用以支持
+inventory 发现，例如 `use qubit_magika as _;`。启用 Magika 推理时还需配置 ONNX
+Runtime 动态加载。
 
 Inventory 只改变发现方式：Magika 仍是同步 Registry Provider；它的
 `detect_async_path` 便捷方法不会把任务关联到父级 `OperationScope`。带 scope 的

@@ -79,5 +79,6 @@ harness = false
 [workspace]
 
 [patch.crates-io]
+qubit-datatype = { path = "../rs-datatype" }
 qubit-local-files = { path = "../rs-local-files" }
 qubit-operation = { path = "../rs-operation" }

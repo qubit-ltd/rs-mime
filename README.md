@@ -304,7 +304,7 @@ those providers while keeping `repository` and `ffprobe` as their defaults.
 Duplicate submitted selectors fail inventory construction. Without this feature,
 providers continue to require explicit registration.
 
-The current Magika consumer and both registration modes are maintained by Magika's [T5 CI fixture](https://github.com/qubit-ltd/rs-magika/tree/9616c553ec9d8369b9a85de605b42bf780de7a2e/tests/fixtures/readme_consumer). The [Magika integration guide](doc/user_guide.md#fixed-source-magika-consumer) explains its manifest, lock file, exact commands, expected detections, and dynamic ONNX Runtime setup. Earlier fixed-SHA replay instructions remain in the guide for historical reproduction.
+The current Magika consumer and both registration modes are maintained by Magika's [T5 CI fixture](https://github.com/qubit-ltd/rs-magika/tree/9616c553ec9d8369b9a85de605b42bf780de7a2e/tests/fixtures/readme_consumer). The [Magika integration guide](doc/user_guide.md#fixed-source-magika-application) explains application dependencies, registration modes, and dynamic ONNX Runtime setup.
 
 Important configuration keys include `mime.detector.default`,
 `mime.detector.fallbacks`, `mime.max.buffer.size`,

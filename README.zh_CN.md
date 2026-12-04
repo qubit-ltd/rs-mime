@@ -226,7 +226,7 @@ Registry。
 两个 `builtin()` Registry 会发现这些 Provider，同时保留 `repository` 和 `ffprobe`
 默认选择。重复 selector 会使 inventory 构建失败；未启用此 feature 时仍需显式注册。
 
-Magika 当前消费者及两种 Provider 注册方式由其 [T5 CI fixture](https://github.com/qubit-ltd/rs-magika/tree/9616c553ec9d8369b9a85de605b42bf780de7a2e/tests/fixtures/readme_consumer)维护。[Magika 接入指南](doc/user_guide.zh_CN.md#固定源码接入-magika)说明 manifest、锁文件、完整命令、预期检测结果和动态 ONNX Runtime 配置。指南仍保留固定 SHA 的旧版回放步骤，供复现历史组合时使用。
+Magika 当前消费者及两种 Provider 注册方式由其 [T5 CI fixture](https://github.com/qubit-ltd/rs-magika/tree/9616c553ec9d8369b9a85de605b42bf780de7a2e/tests/fixtures/readme_consumer)维护。[Magika 接入指南](doc/user_guide.zh_CN.md#固定源码应用接入-magika)说明应用依赖、注册方式和动态 ONNX Runtime 配置。
 
 常用配置键包括 `mime.detector.default`、`mime.detector.fallbacks`、
 `mime.max.buffer.size`、`mime.command.timeout` 和 `mime.command.output.max.bytes`。
