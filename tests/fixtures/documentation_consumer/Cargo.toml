@@ -16,3 +16,4 @@ qubit-spi = "^0.14"
 
 [patch.crates-io]
 qubit-operation = { path = "../../../../rs-operation" }
+qubit-datatype = { path = "../../../../rs-datatype" }

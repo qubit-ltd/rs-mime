@@ -321,7 +321,7 @@ name = "qubit-config"
 version = "0.16.0"
 dependencies = [
  "qubit-budget",
- "qubit-datatype 0.16.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "qubit-datatype",
  "qubit-json",
  "qubit-redact 0.11.2",
  "qubit-utils",
@@ -335,17 +335,6 @@ dependencies = [
 [[package]]
 name = "qubit-datatype"
 version = "0.16.2"
-dependencies = [
- "qubit-budget",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "qubit-datatype"
-version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5660ee0c71b842bb53de1d32ab640051b4c53451e58e5b9b1d8d11c75887dcfd"
 dependencies = [
  "qubit-budget",
  "qubit-json",
@@ -409,7 +398,7 @@ dependencies = [
  "qubit-codec-misc",
  "qubit-command",
  "qubit-config",
- "qubit-datatype 0.16.2",
+ "qubit-datatype",
  "qubit-fs",
  "qubit-io",
  "qubit-local-files",
@@ -473,7 +462,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05cfeb9bb3aa9f6ab0491df39d275421949b1fdcdb46a9ab0f46afc51853fb4f"
 dependencies = [
  "qubit-budget",
- "qubit-datatype 0.16.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "qubit-datatype",
  "qubit-json",
  "qubit-redact 0.11.2",
  "serde",

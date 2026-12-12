@@ -16,3 +16,4 @@ qubit-operation = { version = "^0.3.2", path = "../../../../rs-operation" }
 
 [patch.crates-io]
 qubit-operation = { path = "../../../../rs-operation" }
+qubit-datatype = { path = "../../../../rs-datatype" }
