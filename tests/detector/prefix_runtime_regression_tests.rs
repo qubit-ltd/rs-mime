@@ -785,7 +785,7 @@ fn test_parent_and_child_reports_count_local_bytes_across_input_routes() {
     for (route, parent_bytes, root_limit, managed_reads, expect_child_budget_error) in [
         (ParentInputRoute::Bytes, 0u64, 12u64, false, false),
         (ParentInputRoute::AutomaticPrefix, 4, 16, false, false),
-        (ParentInputRoute::ManagedProvider, 8, 20, true, false),
+        (ParentInputRoute::ManagedProvider, 4, 20, true, false),
         (ParentInputRoute::Bytes, 0, 2, false, true),
     ] {
         let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
@@ -860,17 +860,33 @@ fn test_parent_and_child_reports_count_local_bytes_across_input_routes() {
                 },
             )
             .unwrap_or_else(|failure| panic!("parent route rejected: {:?}", failure.reason));
-        let report = match block_on(parent.wait_outcome()).unwrap() {
-            qubit_operation::OperationOutcome::Succeeded(report) => report,
-            other => panic!("parent route should succeed: {other:?}"),
+        let parent_outcome = block_on(parent.wait_outcome()).unwrap();
+        let report = if expect_child_budget_error {
+            assert!(
+                matches!(parent_outcome, qubit_operation::OperationOutcome::ChildFailed(_)),
+                "expected required child failure to propagate for {route:?}, got {parent_outcome:?}; provider bytes returned: {}",
+                provider_bytes.load_seq_cst()
+            );
+            None
+        } else {
+            match parent_outcome {
+                qubit_operation::OperationOutcome::Succeeded(report) => Some(report),
+                qubit_operation::OperationOutcome::ChildFailed(_) => panic!(
+                    "parent route {route:?} unexpectedly failed after {} provider bytes",
+                    provider_bytes.load_seq_cst()
+                ),
+                other => panic!("parent route {route:?} should succeed: {other:?}"),
+            }
         };
 
-        assert_eq!(parent_bytes, report.budget.bytes_read, "parent own bytes for {route:?}");
+        if let Some(report) = &report {
+            assert_eq!(parent_bytes, report.budget.bytes_read, "parent own bytes for {route:?}");
+        }
         assert_eq!(
             if expect_child_budget_error {
                 Vec::new()
             } else {
-                vec![8, 4]
+                vec![4, 4]
             },
             *child_report_bytes.lock().unwrap(),
             "child reports must reflect successful child reads and shared quota"
@@ -886,10 +902,7 @@ fn test_parent_and_child_reports_count_local_bytes_across_input_routes() {
                 Some((1, 0)),
                 "the next non-empty child read reports shared ancestor budget exhaustion, not EOF"
             );
-            assert_eq!(
-                report.budget.bytes_read, 0,
-                "the Bytes parent performs no provider reads"
-            );
+            assert!(report.is_none(), "a failed required child prevents a parent report");
         }
         *child_runtime.lock().unwrap() = None;
         let shutdown = services.shutdown();
