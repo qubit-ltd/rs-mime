@@ -6,12 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -63,9 +62,9 @@ fn test_operation_provider_same_object_and_path_replacement_uses_open_snapshot()
     services.prepare().unwrap();
 
     let content = Arc::new(Mutex::new(b"%PDF".to_vec()));
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let (read_started_tx, read_started_rx) = mpsc::channel();
-    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let released = Arc::new(Atomic::<bool>::new(false));
     let read_waker = Arc::new(Mutex::new(None));
     let file_system = qubit_fs::AsyncFileSystem::from_spi(SnapshotGateFileSystem::new(
         Arc::clone(&content),
@@ -98,7 +97,7 @@ fn test_operation_provider_same_object_and_path_replacement_uses_open_snapshot()
         .recv()
         .expect("provider read should reach its deterministic gate");
     *content.lock().unwrap() = b"NOPE".to_vec();
-    released.store(true, Ordering::SeqCst);
+    released.store_seq_cst(true);
     read_waker
         .lock()
         .unwrap()
@@ -113,7 +112,7 @@ fn test_operation_provider_same_object_and_path_replacement_uses_open_snapshot()
         }
         other => panic!("operation should inspect the already-open object: {other:?}"),
     }
-    assert_eq!(opens.load(Ordering::SeqCst), 1, "replacement must not reopen the path");
+    assert_eq!(opens.load_seq_cst(), 1, "replacement must not reopen the path");
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).is_ok());
     assert!(shutdown.stop_services().is_ok());
@@ -138,7 +137,7 @@ fn test_no_read_low_limit_association_does_not_cap_later_direct_provider() {
         .register_async_provider(NoReadGateProvider {
             entered: entered_tx,
             release: Arc::new(Mutex::new(release_rx)),
-            first_call: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            first_call: Arc::new(Atomic::<bool>::new(false)),
         })
         .unwrap();
     let runtime = MimeRuntime::builtin()
@@ -146,7 +145,7 @@ fn test_no_read_low_limit_association_does_not_cap_later_direct_provider() {
         .with_execution_services(services.clone())
         .with_async_provider_selection(&registry, &qubit_spi::ProviderSelection::named("no-read-gate").unwrap())
         .unwrap();
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let opens_body = Arc::clone(&opens);
     let parent_options = qubit_operation::OperationOptions {
         child_failure_policy: ChildFailurePolicy::ContinueSiblings,
@@ -189,7 +188,7 @@ fn test_no_read_low_limit_association_does_not_cap_later_direct_provider() {
                         Arc::new(Mutex::new(b"%PDF".to_vec())),
                         Arc::clone(&opens_body),
                         mpsc::channel().0,
-                        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                        Arc::new(Atomic::<bool>::new(true)),
                         Arc::new(Mutex::new(None)),
                         None,
                     ))
@@ -243,7 +242,7 @@ fn test_no_read_low_limit_association_does_not_cap_later_direct_provider() {
         4, bytes_read,
         "the no-read one-byte scope must not cap its provider sibling"
     );
-    assert_eq!(1, opens.load(Ordering::SeqCst));
+    assert_eq!(1, opens.load_seq_cst());
 
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -259,10 +258,10 @@ fn test_operation_provider_driver_loss_is_pending() {
     services.prepare().unwrap();
 
     let content = Arc::new(Mutex::new(b"%PDF".to_vec()));
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let (read_started_tx, read_started_rx) = mpsc::channel();
-    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let owner_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let released = Arc::new(Atomic::<bool>::new(false));
+    let owner_dropped = Arc::new(Atomic::<bool>::new(false));
     let (drop_started_tx, drop_started_rx) = mpsc::channel();
     let (drop_release_tx, drop_release_rx) = mpsc::channel();
     let reader_drop_gate = Arc::new(SnapshotReaderDropGate::new(drop_started_tx, drop_release_rx));
@@ -309,12 +308,12 @@ fn test_operation_provider_driver_loss_is_pending() {
     let snapshot = observer.snapshot();
     assert!(snapshot.settlement.is_none(), "settlement must remain pending");
     assert!(
-        !owner_dropped.load(Ordering::SeqCst),
+        !owner_dropped.load_seq_cst(),
         "the provider reader owner must survive loss of the caller handle"
     );
 
     let _ = drop_release_tx.send(());
-    released.store(true, Ordering::SeqCst);
+    released.store_seq_cst(true);
     read_waker
         .lock()
         .unwrap()
@@ -325,7 +324,7 @@ fn test_operation_provider_driver_loss_is_pending() {
         .wait_settlement()
         .expect("observer should see worker settlement");
     assert!(
-        owner_dropped.load(Ordering::SeqCst),
+        owner_dropped.load_seq_cst(),
         "the provider reader owner should be released after worker settlement"
     );
 
@@ -348,9 +347,9 @@ fn test_operation_provider_random_access_backend_preserves_sample_extent() {
     services.prepare().unwrap();
 
     let content = Arc::new(Mutex::new(b"sample-object".to_vec()));
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let (read_started, _read_started_rx) = mpsc::channel();
-    let released = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let released = Arc::new(Atomic::<bool>::new(true));
     let read_waker = Arc::new(Mutex::new(None));
     let file_system = qubit_fs::AsyncFileSystem::from_spi(
         SnapshotGateFileSystem::new(content, Arc::clone(&opens), read_started, released, read_waker, None)
@@ -387,7 +386,7 @@ fn test_operation_provider_random_access_backend_preserves_sample_extent() {
         other => panic!("random-access backend should report its sample extent: {other:?}"),
     }
     assert_eq!(
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         1,
         "random sampling must retain one opened provider object"
     );
@@ -427,7 +426,7 @@ fn assert_pending_prefix_child_charges_only_successful_bytes_to_sibling_budget(w
         .with_execution_services(services.clone());
     let deadline_clock = with_deadline.then(|| Arc::new(super::operation_runtime_tests::DeadlineClock::new()));
     let deadline_clock_body = deadline_clock.clone();
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let opens_body = Arc::clone(&opens);
     let (pending_tx, pending_rx) = mpsc::channel();
     let parent_options = qubit_operation::OperationOptions {
@@ -450,7 +449,7 @@ fn assert_pending_prefix_child_charges_only_successful_bytes_to_sibling_budget(w
                             Arc::new(Mutex::new(b"%PDF".to_vec())),
                             Arc::clone(&opens_body),
                             pending_tx,
-                            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                            Arc::new(Atomic::<bool>::new(false)),
                             Arc::new(Mutex::new(None)),
                             None,
                         )
@@ -515,7 +514,7 @@ fn assert_pending_prefix_child_charges_only_successful_bytes_to_sibling_budget(w
                         Arc::new(Mutex::new(b"ABCD".to_vec())),
                         Arc::clone(&opens_body),
                         mpsc::channel().0,
-                        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                        Arc::new(Atomic::<bool>::new(true)),
                         Arc::new(Mutex::new(None)),
                         None,
                     ))
@@ -551,7 +550,7 @@ fn assert_pending_prefix_child_charges_only_successful_bytes_to_sibling_budget(w
                         Arc::new(Mutex::new(b"ABCD".to_vec())),
                         Arc::clone(&opens_body),
                         mpsc::channel().0,
-                        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                        Arc::new(Atomic::<bool>::new(true)),
                         Arc::new(Mutex::new(None)),
                         None,
                     ))
@@ -597,7 +596,7 @@ fn assert_pending_prefix_child_charges_only_successful_bytes_to_sibling_budget(w
         "the sibling's full four-byte request exceeds the remaining three bytes"
     );
     assert_eq!(3, second_bytes, "the first child's one delivered byte remains charged");
-    assert_eq!(2, opens.load(Ordering::SeqCst), "each sibling opens its provider once");
+    assert_eq!(2, opens.load_seq_cst(), "each sibling opens its provider once");
 
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -619,9 +618,9 @@ fn test_prefix_error_open_failure_eof_and_zero_settle_observed_bytes() {
     assert_prefix_child_then_sibling(
         SnapshotGateFileSystem::new(
             Arc::new(Mutex::new(b"ABCD".to_vec())),
-            Arc::new(AtomicUsize::new(0)),
+            Arc::new(Atomic::<usize>::new(0)),
             mpsc::channel().0,
-            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            Arc::new(Atomic::<bool>::new(true)),
             Arc::new(Mutex::new(None)),
             None,
         )
@@ -633,9 +632,9 @@ fn test_prefix_error_open_failure_eof_and_zero_settle_observed_bytes() {
     assert_prefix_child_then_sibling(
         SnapshotGateFileSystem::new(
             Arc::new(Mutex::new(b"ABCD".to_vec())),
-            Arc::new(AtomicUsize::new(0)),
+            Arc::new(Atomic::<usize>::new(0)),
             mpsc::channel().0,
-            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            Arc::new(Atomic::<bool>::new(true)),
             Arc::new(Mutex::new(None)),
             None,
         )
@@ -647,9 +646,9 @@ fn test_prefix_error_open_failure_eof_and_zero_settle_observed_bytes() {
     assert_prefix_child_then_sibling(
         SnapshotGateFileSystem::new(
             Arc::new(Mutex::new(b"A".to_vec())),
-            Arc::new(AtomicUsize::new(0)),
+            Arc::new(Atomic::<usize>::new(0)),
             mpsc::channel().0,
-            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            Arc::new(Atomic::<bool>::new(true)),
             Arc::new(Mutex::new(None)),
             None,
         ),
@@ -660,9 +659,9 @@ fn test_prefix_error_open_failure_eof_and_zero_settle_observed_bytes() {
     assert_prefix_child_then_sibling(
         SnapshotGateFileSystem::new(
             Arc::new(Mutex::new(Vec::new())),
-            Arc::new(AtomicUsize::new(0)),
+            Arc::new(Atomic::<usize>::new(0)),
             mpsc::channel().0,
-            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            Arc::new(Atomic::<bool>::new(true)),
             Arc::new(Mutex::new(None)),
             None,
         ),
@@ -728,7 +727,7 @@ fn assert_prefix_child_then_sibling(
                         Arc::new(Mutex::new(b"ABCD".to_vec())),
                         Arc::clone(&opens_body),
                         mpsc::channel().0,
-                        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                        Arc::new(Atomic::<bool>::new(true)),
                         Arc::new(Mutex::new(None)),
                         None,
                     );
@@ -770,7 +769,7 @@ fn assert_prefix_child_then_sibling(
                     Arc::new(Mutex::new(b"ABCD".to_vec())),
                     Arc::clone(&opens_body),
                     mpsc::channel().0,
-                    Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                    Arc::new(Atomic::<bool>::new(true)),
                     Arc::new(Mutex::new(None)),
                     None,
                 );
@@ -811,7 +810,7 @@ fn assert_prefix_child_then_sibling(
 
     assert_eq!(expected_first_bytes, first_bytes);
     assert_eq!(expected_second_bytes, second_bytes);
-    assert_eq!(2, opens.load(Ordering::SeqCst));
+    assert_eq!(2, opens.load_seq_cst());
 
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -826,7 +825,7 @@ fn test_complete_extension_always_uses_metered_sequential_reads_and_eof_probe() 
         MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
     services.prepare().unwrap();
 
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
 
     let registry = MimeDetectorRegistry::default();
     registry.register_async_provider(CompleteSessionProvider).unwrap();
@@ -844,7 +843,7 @@ fn test_complete_extension_always_uses_metered_sequential_reads_and_eof_probe() 
             Arc::new(Mutex::new(b"full".to_vec())),
             Arc::clone(&opens),
             read_started,
-            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            Arc::new(Atomic::<bool>::new(true)),
             Arc::new(Mutex::new(None)),
             None,
         ))
@@ -870,7 +869,7 @@ fn test_complete_extension_always_uses_metered_sequential_reads_and_eof_probe() 
             other => panic!("custom provider selected by {selector} should receive managed input: {other:?}"),
         }
     }
-    assert_eq!(2, opens.load(Ordering::SeqCst));
+    assert_eq!(2, opens.load_seq_cst());
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).is_ok());
     assert!(shutdown.stop_services().is_ok());
@@ -906,9 +905,9 @@ fn test_provider_capability_hook_can_reenter_runtime_before_submission_lock() {
         block_on(operation.wait_outcome()).unwrap(),
         qubit_operation::OperationOutcome::Succeeded(_)
     ));
-    assert_eq!(2, backend.requirement_calls.load(Ordering::SeqCst));
-    assert_eq!(2, backend.random_access_calls.load(Ordering::SeqCst));
-    assert_eq!(2, backend.managed_reads_calls.load(Ordering::SeqCst));
+    assert_eq!(2, backend.requirement_calls.load_seq_cst());
+    assert_eq!(2, backend.random_access_calls.load_seq_cst());
+    assert_eq!(2, backend.managed_reads_calls.load_seq_cst());
 
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).is_ok());
@@ -938,16 +937,16 @@ impl AsyncMimeDetectorProvider for ReentrantProvider {
 #[derive(Debug, Default)]
 struct ReentrantBackend {
     runtime: Mutex<Option<MimeRuntime>>,
-    reentered: std::sync::atomic::AtomicBool,
-    requirement_calls: AtomicUsize,
-    random_access_calls: AtomicUsize,
-    managed_reads_calls: AtomicUsize,
+    reentered: Atomic<bool>,
+    requirement_calls: Atomic<usize>,
+    random_access_calls: Atomic<usize>,
+    managed_reads_calls: Atomic<usize>,
 }
 
 impl AsyncMimeDetectorBackend for ReentrantBackend {
     fn content_requirement(&self) -> ContentRequirement {
-        self.requirement_calls.fetch_add(1, Ordering::SeqCst);
-        if !self.reentered.swap(true, Ordering::SeqCst) {
+        self.requirement_calls.seq_cst().fetch_add(1);
+        if !self.reentered.seq_cst().swap(true) {
             let runtime = self
                 .runtime
                 .lock()
@@ -969,12 +968,12 @@ impl AsyncMimeDetectorBackend for ReentrantBackend {
     }
 
     fn random_access_capability(&self) -> RandomAccessCapability {
-        self.random_access_calls.fetch_add(1, Ordering::SeqCst);
+        self.random_access_calls.seq_cst().fetch_add(1);
         RandomAccessCapability::Unsupported
     }
 
     fn uses_managed_provider_reads(&self) -> bool {
-        self.managed_reads_calls.fetch_add(1, Ordering::SeqCst);
+        self.managed_reads_calls.seq_cst().fetch_add(1);
         false
     }
 
@@ -1060,7 +1059,7 @@ impl AsyncMimeDetectorBackend for SnapshotBackend {
 struct NoReadGateProvider {
     entered: mpsc::Sender<()>,
     release: Arc<Mutex<mpsc::Receiver<()>>>,
-    first_call: Arc<std::sync::atomic::AtomicBool>,
+    first_call: Arc<Atomic<bool>>,
 }
 
 impl ProviderMetadata for NoReadGateProvider {
@@ -1087,7 +1086,7 @@ impl AsyncMimeDetectorProvider for NoReadGateProvider {
 struct NoReadGateBackend {
     entered: mpsc::Sender<()>,
     release: Arc<Mutex<mpsc::Receiver<()>>>,
-    first_call: Arc<std::sync::atomic::AtomicBool>,
+    first_call: Arc<Atomic<bool>>,
 }
 
 impl AsyncMimeDetectorBackend for NoReadGateBackend {
@@ -1105,7 +1104,7 @@ impl AsyncMimeDetectorBackend for NoReadGateBackend {
         input: BorrowedMimeInput<'a>,
         _options: &'a MimeOperationOptions,
     ) -> MimeFuture<'a, MimeCandidates> {
-        let wait = !self.first_call.swap(true, Ordering::SeqCst);
+        let wait = !self.first_call.seq_cst().swap(true);
         let entered = self.entered.clone();
         let release = Arc::clone(&self.release);
         Box::pin(async move {
@@ -1260,11 +1259,11 @@ impl AsyncMimeDetectorBackend for CompleteSessionBackend {
 struct SnapshotGateFileSystem {
     properties: qubit_fs::spi::ProviderProperties,
     content: Arc<Mutex<Vec<u8>>>,
-    opens: Arc<AtomicUsize>,
+    opens: Arc<Atomic<usize>>,
     read_started: mpsc::Sender<()>,
-    released: Arc<std::sync::atomic::AtomicBool>,
+    released: Arc<Atomic<bool>>,
     read_waker: Arc<Mutex<Option<Waker>>>,
-    owner_dropped: Option<Arc<std::sync::atomic::AtomicBool>>,
+    owner_dropped: Option<Arc<Atomic<bool>>>,
     reader_drop_gate: Option<Arc<SnapshotReaderDropGate>>,
     random_error_first_read: bool,
     pending_after_first_read: bool,
@@ -1275,11 +1274,11 @@ struct SnapshotGateFileSystem {
 impl SnapshotGateFileSystem {
     fn new(
         content: Arc<Mutex<Vec<u8>>>,
-        opens: Arc<AtomicUsize>,
+        opens: Arc<Atomic<usize>>,
         read_started: mpsc::Sender<()>,
-        released: Arc<std::sync::atomic::AtomicBool>,
+        released: Arc<Atomic<bool>>,
         read_waker: Arc<Mutex<Option<Waker>>>,
-        owner_dropped: Option<Arc<std::sync::atomic::AtomicBool>>,
+        owner_dropped: Option<Arc<Atomic<bool>>>,
     ) -> Self {
         use qubit_fs::metadata::FileSystemCapabilities;
         use qubit_fs::metadata::FileSystemCapability;
@@ -1366,7 +1365,7 @@ impl qubit_fs::spi::AsyncFileSystemSpi for SnapshotGateFileSystem {
         &'a self,
         request: qubit_fs::spi::OpenReaderRequest<'a>,
     ) -> qubit_fs::spi::SpiFuture<'a, qubit_fs::FsResult<qubit_fs::spi::OpenedAsyncReader>> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.seq_cst().fetch_add(1);
         if self.open_error {
             return Box::pin(async {
                 Err(qubit_fs::FsError::new(
@@ -1399,7 +1398,7 @@ impl qubit_fs::spi::AsyncFileSystemSpi for SnapshotGateFileSystem {
         &'a self,
         request: qubit_fs::spi::OpenReaderRequest<'a>,
     ) -> qubit_fs::spi::SpiFuture<'a, qubit_fs::FsResult<qubit_fs::spi::OpenedAsyncRandomAccessReader>> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.seq_cst().fetch_add(1);
         let snapshot = self.content.lock().unwrap().clone();
         let error_first_read = self.random_error_first_read;
         let info = qubit_fs::metadata::OpenedFileInfo::new(
@@ -1458,9 +1457,9 @@ struct SnapshotGateInput {
     bytes: Vec<u8>,
     offset: usize,
     read_started: Option<mpsc::Sender<()>>,
-    released: Arc<std::sync::atomic::AtomicBool>,
+    released: Arc<Atomic<bool>>,
     read_waker: Arc<Mutex<Option<Waker>>>,
-    owner_dropped: Option<Arc<std::sync::atomic::AtomicBool>>,
+    owner_dropped: Option<Arc<Atomic<bool>>>,
     reader_drop_gate: Option<Arc<SnapshotReaderDropGate>>,
     pending_after_first_read: bool,
     error_after_first_read: bool,
@@ -1472,7 +1471,7 @@ impl Drop for SnapshotGateInput {
             gate.block_cleanup();
         }
         if let Some(owner_dropped) = &self.owner_dropped {
-            owner_dropped.store(true, Ordering::SeqCst);
+            owner_dropped.store_seq_cst(true);
         }
     }
 }
@@ -1511,7 +1510,7 @@ impl qubit_io::AsyncInput for SnapshotGateInput {
         count: usize,
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
-        if this.pending_after_first_read && this.offset > 0 && !this.released.load(Ordering::SeqCst) {
+        if this.pending_after_first_read && this.offset > 0 && !this.released.load_seq_cst() {
             *this.read_waker.lock().unwrap() = Some(context.waker().clone());
             if let Some(sender) = this.read_started.take() {
                 sender.send(()).expect("test should observe the blocked second read");
@@ -1521,7 +1520,7 @@ impl qubit_io::AsyncInput for SnapshotGateInput {
         if this.error_after_first_read && this.offset > 0 {
             return Poll::Ready(Err(std::io::Error::other("injected read error after one byte")));
         }
-        if !this.released.load(Ordering::SeqCst) && !this.pending_after_first_read {
+        if !this.released.load_seq_cst() && !this.pending_after_first_read {
             *this.read_waker.lock().unwrap() = Some(context.waker().clone());
             if let Some(sender) = this.read_started.take() {
                 sender.send(()).expect("test should observe the blocked read");
@@ -1566,13 +1565,13 @@ fn block_on<F: Future>(future: F) -> F::Output {
 #[test]
 fn test_operation_provider_registration_is_pure() {
     let registry = MimeDetectorRegistry::default();
-    let counts = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]);
+    let counts = Arc::new([Atomic::<usize>::new(0), Atomic::<usize>::new(0), Atomic::<usize>::new(0)]);
     registry.register(CountedProvider(Arc::clone(&counts))).unwrap();
     let _resolved = registry.resolve().unwrap();
     assert_eq!(registry.provider_ids().len(), 1);
-    assert_eq!(counts[0].load(Ordering::SeqCst), 0, "factory calls");
-    assert_eq!(counts[1].load(Ordering::SeqCst), 0, "I/O or model initialization");
-    assert_eq!(counts[2].load(Ordering::SeqCst), 0, "executor startup");
+    assert_eq!(counts[0].load_seq_cst(), 0, "factory calls");
+    assert_eq!(counts[1].load_seq_cst(), 0, "I/O or model initialization");
+    assert_eq!(counts[2].load_seq_cst(), 0, "executor startup");
 }
 
 #[test]
@@ -1610,16 +1609,16 @@ fn test_file_provider_rejects_classifier_without_same_object_support() {
 }
 
 #[derive(Debug)]
-struct CountedProvider(Arc<[AtomicUsize; 3]>);
+struct CountedProvider(Arc<[Atomic<usize>; 3]>);
 
 impl ServiceProvider<qubit_mime::MimeDetectorSpec> for CountedProvider {
     fn create_configured(
         &self,
         _config: &MimeConfig,
     ) -> Result<Arc<dyn qubit_mime::MimeDetector>, ProviderFailure<qubit_mime::MimeError>> {
-        self.0[0].fetch_add(1, Ordering::SeqCst);
-        self.0[1].fetch_add(1, Ordering::SeqCst);
-        self.0[2].fetch_add(1, Ordering::SeqCst);
+        self.0[0].seq_cst().fetch_add(1);
+        self.0[1].seq_cst().fetch_add(1);
+        self.0[2].seq_cst().fetch_add(1);
         Ok(Arc::new(crate::support::DirectBackendDetector::new()))
     }
 }
@@ -1649,7 +1648,7 @@ fn test_operation_provider_sync_only_is_rejected() {
 }
 
 #[derive(Debug)]
-struct AsyncTestProvider(Arc<AtomicUsize>);
+struct AsyncTestProvider(Arc<Atomic<usize>>);
 
 impl ProviderMetadata for AsyncTestProvider {
     fn descriptor(&self) -> ProviderDescriptor {
@@ -1668,7 +1667,7 @@ impl AsyncMimeDetectorProvider for AsyncTestProvider {
 }
 
 #[derive(Debug)]
-struct AsyncTestBackend(Arc<AtomicUsize>);
+struct AsyncTestBackend(Arc<Atomic<usize>>);
 
 impl AsyncMimeDetectorBackend for AsyncTestBackend {
     fn content_requirement(&self) -> ContentRequirement {
@@ -1692,7 +1691,7 @@ impl AsyncMimeDetectorBackend for AsyncTestBackend {
                     panic!("default Prefix backends must receive bounded bytes")
                 }
             };
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             Ok(MimeCandidates {
                 candidates: vec![qubit_mime::MimeCandidate {
                     mime_type: "application/x-async".into(),
@@ -1710,7 +1709,7 @@ impl AsyncMimeDetectorBackend for AsyncTestBackend {
 fn test_operation_provider_selected_backend_runs_async_without_sync_factory() {
     let registry = MimeDetectorRegistry::default();
     registry.register(SyncPanicProvider).unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     registry
         .register_async_provider(AsyncTestProvider(Arc::clone(&calls)))
         .unwrap();
@@ -1740,7 +1739,7 @@ fn test_operation_provider_selected_backend_runs_async_without_sync_factory() {
         }
         other => panic!("async backend operation failed: {other:?}"),
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).is_ok());
     assert!(shutdown.stop_services().is_ok());
@@ -1751,7 +1750,7 @@ fn test_operation_provider_sync_child_keeps_repository_backend_after_async_selec
     let registry = MimeDetectorRegistry::default();
     registry.register(SyncPanicProvider).unwrap();
     registry
-        .register_async_provider(AsyncTestProvider(Arc::new(AtomicUsize::new(0))))
+        .register_async_provider(AsyncTestProvider(Arc::new(Atomic::<usize>::new(0))))
         .unwrap();
 
     let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
@@ -1963,7 +1962,7 @@ fn test_operation_selected_async_classifier_refines_managed_runtime_without_sync
     let detector_registry = MimeDetectorRegistry::default();
     detector_registry.register(SyncPanicProvider).unwrap();
     detector_registry.register_async_provider(RefinementProvider).unwrap();
-    let classifier_calls = Arc::new(AtomicUsize::new(0));
+    let classifier_calls = Arc::new(Atomic::<usize>::new(0));
     let classifier_registry = MediaStreamClassifierRegistry::default();
     classifier_registry
         .register_async_provider(AsyncClassifierProvider(Arc::clone(&classifier_calls)))
@@ -2003,7 +2002,7 @@ fn test_operation_selected_async_classifier_refines_managed_runtime_without_sync
         qubit_operation::OperationOutcome::Succeeded(ref report)
             if report.mime_type.as_deref() == Some("video/webm")
     ));
-    assert_eq!(classifier_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(classifier_calls.load_seq_cst(), 0);
 
     let mut refined = selected
         .try_submit_detection(
@@ -2016,7 +2015,7 @@ fn test_operation_selected_async_classifier_refines_managed_runtime_without_sync
         qubit_operation::OperationOutcome::Succeeded(ref report)
             if report.mime_type.as_deref() == Some("audio/webm")
     ));
-    assert_eq!(classifier_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(classifier_calls.load_seq_cst(), 1);
 
     let no_classifier = runtime
         .with_async_provider_selection(&detector_registry, &detector_selection)
@@ -2032,7 +2031,7 @@ fn test_operation_selected_async_classifier_refines_managed_runtime_without_sync
         qubit_operation::OperationOutcome::Succeeded(ref report)
             if report.mime_type.as_deref() == Some("video/webm")
     ));
-    assert_eq!(classifier_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(classifier_calls.load_seq_cst(), 1);
 
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).is_ok());
@@ -2055,7 +2054,7 @@ impl ProviderMetadata for SyncPanicProvider {
 }
 
 #[derive(Debug)]
-struct AsyncClassifierProvider(Arc<AtomicUsize>);
+struct AsyncClassifierProvider(Arc<Atomic<usize>>);
 
 impl ProviderMetadata for AsyncClassifierProvider {
     fn descriptor(&self) -> ProviderDescriptor {
@@ -2074,7 +2073,7 @@ impl AsyncMediaStreamClassifierProvider for AsyncClassifierProvider {
 }
 
 #[derive(Debug)]
-struct AsyncTestClassifier(Arc<AtomicUsize>);
+struct AsyncTestClassifier(Arc<Atomic<usize>>);
 
 impl AsyncMediaStreamClassifierBackend for AsyncTestClassifier {
     fn classify_in<'a>(
@@ -2084,7 +2083,7 @@ impl AsyncMediaStreamClassifierBackend for AsyncTestClassifier {
         _options: &'a MimeOperationOptions,
     ) -> MimeFuture<'a, MediaStreamType> {
         Box::pin(async move {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             Ok(MediaStreamType::AudioOnly)
         })
     }
@@ -2092,7 +2091,7 @@ impl AsyncMediaStreamClassifierBackend for AsyncTestClassifier {
 
 #[test]
 fn test_operation_classifier_async_factory_is_selected_and_invoked() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let registry = MediaStreamClassifierRegistry::default();
     registry
         .register_async_provider(AsyncClassifierProvider(Arc::clone(&calls)))
@@ -2133,5 +2132,5 @@ fn test_operation_classifier_async_factory_is_selected_and_invoked() {
         block_on(operation.wait_outcome()).unwrap(),
         qubit_operation::OperationOutcome::Succeeded(MediaStreamType::AudioOnly)
     ));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
 }

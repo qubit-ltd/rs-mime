@@ -6,13 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -461,7 +459,7 @@ fn test_async_classifier_registry_seal_rejects_registration_through_clone_and_ke
 #[derive(Debug)]
 struct CountedAsyncClassifierProvider {
     descriptor: ProviderDescriptor,
-    creations: Arc<AtomicUsize>,
+    creations: Arc<Atomic<usize>>,
 }
 
 impl ProviderMetadata for CountedAsyncClassifierProvider {
@@ -476,7 +474,7 @@ impl AsyncMediaStreamClassifierProvider for CountedAsyncClassifierProvider {
         _config: &MimeConfig,
         _services: &MimeExecutionServices,
     ) -> Result<Arc<dyn qubit_mime::AsyncMediaStreamClassifierBackend>, MimeError> {
-        self.creations.fetch_add(1, Ordering::SeqCst);
+        self.creations.seq_cst().fetch_add(1);
         Err(MimeError::AsyncUnsupported)
     }
 }
@@ -484,8 +482,8 @@ impl AsyncMediaStreamClassifierProvider for CountedAsyncClassifierProvider {
 #[test]
 fn test_async_classifier_absence_fallback_tries_next_registered_factory() {
     let registry = MediaStreamClassifierRegistry::default();
-    let first_creations = Arc::new(AtomicUsize::new(0));
-    let second_creations = Arc::new(AtomicUsize::new(0));
+    let first_creations = Arc::new(Atomic::<usize>::new(0));
+    let second_creations = Arc::new(Atomic::<usize>::new(0));
     for (id, creations) in [
         ("classifier-unsupported-first", Arc::clone(&first_creations)),
         ("classifier-unsupported-second", Arc::clone(&second_creations)),
@@ -507,10 +505,10 @@ fn test_async_classifier_absence_fallback_tries_next_registered_factory() {
     let result = registry.create_async_backend(&selection, &MimeConfig::default(), &services);
 
     assert!(matches!(result, Err(MimeError::AsyncUnsupported)));
-    assert_eq!(1, first_creations.load(Ordering::SeqCst));
+    assert_eq!(1, first_creations.load_seq_cst());
     assert_eq!(
         1,
-        second_creations.load(Ordering::SeqCst),
+        second_creations.load_seq_cst(),
         "AsyncUnsupported is absence and should fall through"
     );
 }
@@ -519,7 +517,7 @@ fn test_async_classifier_absence_fallback_tries_next_registered_factory() {
 struct ReentrantClassifierProvider {
     registry: MediaStreamClassifierRegistry,
     descriptor: ProviderDescriptor,
-    reentry_succeeded: Arc<AtomicBool>,
+    reentry_succeeded: Arc<Atomic<bool>>,
 }
 
 impl ProviderMetadata for ReentrantClassifierProvider {
@@ -542,10 +540,7 @@ impl AsyncMediaStreamClassifierProvider for ReentrantClassifierProvider {
                 .is_ok();
             let _ = sender.send(succeeded);
         });
-        self.reentry_succeeded.store(
-            receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false),
-            std::sync::atomic::Ordering::SeqCst,
-        );
+        self.reentry_succeeded.store_seq_cst(receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false));
         Err(MimeError::AsyncUnsupported)
     }
 }
@@ -553,7 +548,7 @@ impl AsyncMediaStreamClassifierProvider for ReentrantClassifierProvider {
 #[test]
 fn test_async_classifier_factory_runs_without_holding_catalog_lock() {
     let registry = MediaStreamClassifierRegistry::default();
-    let reentry_succeeded = Arc::new(AtomicBool::new(false));
+    let reentry_succeeded = Arc::new(Atomic::<bool>::new(false));
     registry
         .register_async_provider(ReentrantClassifierProvider {
             registry: registry.clone(),
@@ -574,7 +569,7 @@ fn test_async_classifier_factory_runs_without_holding_catalog_lock() {
             )
             .is_err()
     );
-    assert!(reentry_succeeded.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(reentry_succeeded.load_seq_cst());
 }
 
 #[test]
@@ -593,7 +588,7 @@ fn test_sync_and_async_classifier_selectors_share_canonical_identity() {
                 descriptor: ProviderDescriptor::new(ProviderId::new("classifier-async-owner").unwrap())
                     .with_aliases(["classifier-shared-canonical"])
                     .unwrap(),
-                creations: Arc::new(AtomicUsize::new(0)),
+                creations: Arc::new(Atomic::<usize>::new(0)),
             })
             .is_err(),
         "async alias must not claim a sync canonical ID"
@@ -603,7 +598,7 @@ fn test_sync_and_async_classifier_selectors_share_canonical_identity() {
     registry
         .register_async_provider(CountedAsyncClassifierProvider {
             descriptor: ProviderDescriptor::new(ProviderId::new("classifier-dual").unwrap()),
-            creations: Arc::new(AtomicUsize::new(0)),
+            creations: Arc::new(Atomic::<usize>::new(0)),
         })
         .unwrap();
     registry
@@ -731,12 +726,12 @@ fn test_classifier_sync_async_selector_conflicts_are_symmetric() {
 struct ReentrantClassifierDescriptorProvider {
     registry: MediaStreamClassifierRegistry,
     descriptor: ProviderDescriptor,
-    entered: Arc<AtomicBool>,
+    entered: Arc<Atomic<bool>>,
 }
 
 impl ProviderMetadata for ReentrantClassifierDescriptorProvider {
     fn descriptor(&self) -> ProviderDescriptor {
-        if !self.entered.swap(true, Ordering::SeqCst) {
+        if !self.entered.seq_cst().swap(true) {
             self.registry
                 .register(TestMediaStreamClassifierProvider::new(
                     "classifier-sync-descriptor-reentry",
@@ -762,18 +757,18 @@ impl ServiceProvider<MediaStreamClassifierSpec> for ReentrantClassifierDescripto
 struct ReentrantAsyncClassifierDescriptorProvider {
     registry: MediaStreamClassifierRegistry,
     descriptor: ProviderDescriptor,
-    entered: Arc<AtomicBool>,
+    entered: Arc<Atomic<bool>>,
 }
 
 impl ProviderMetadata for ReentrantAsyncClassifierDescriptorProvider {
     fn descriptor(&self) -> ProviderDescriptor {
-        if !self.entered.swap(true, Ordering::SeqCst) {
+        if !self.entered.seq_cst().swap(true) {
             self.registry
                 .register_async_provider(CountedAsyncClassifierProvider {
                     descriptor: ProviderDescriptor::new(
                         ProviderId::new("classifier-async-descriptor-reentry").unwrap(),
                     ),
-                    creations: Arc::new(AtomicUsize::new(0)),
+                    creations: Arc::new(Atomic::<usize>::new(0)),
                 })
                 .expect("descriptor callback should reenter async registration");
         }
@@ -794,7 +789,7 @@ impl AsyncMediaStreamClassifierProvider for ReentrantAsyncClassifierDescriptorPr
 #[test]
 fn test_classifier_descriptor_callbacks_can_reenter_both_registries() {
     let registry = MediaStreamClassifierRegistry::default();
-    let sync_entered = Arc::new(AtomicBool::new(false));
+    let sync_entered = Arc::new(Atomic::<bool>::new(false));
     registry
         .register(ReentrantClassifierDescriptorProvider {
             registry: registry.clone(),
@@ -802,7 +797,7 @@ fn test_classifier_descriptor_callbacks_can_reenter_both_registries() {
             entered: Arc::clone(&sync_entered),
         })
         .expect("sync descriptor reentry should complete");
-    assert!(sync_entered.load(Ordering::SeqCst));
+    assert!(sync_entered.load_seq_cst());
     assert!(
         registry
             .provider_ids()
@@ -811,7 +806,7 @@ fn test_classifier_descriptor_callbacks_can_reenter_both_registries() {
     );
 
     let registry = MediaStreamClassifierRegistry::default();
-    let async_entered = Arc::new(AtomicBool::new(false));
+    let async_entered = Arc::new(Atomic::<bool>::new(false));
     registry
         .register_async_provider(ReentrantAsyncClassifierDescriptorProvider {
             registry: registry.clone(),
@@ -819,7 +814,7 @@ fn test_classifier_descriptor_callbacks_can_reenter_both_registries() {
             entered: Arc::clone(&async_entered),
         })
         .expect("async descriptor reentry should complete");
-    assert!(async_entered.load(Ordering::SeqCst));
+    assert!(async_entered.load_seq_cst());
     assert!(
         registry
             .async_provider_ids()

@@ -6,12 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -370,7 +369,7 @@ fn pending_group_resource_shutdown(recovery_store: &RecoveryStore) {
                 .manage_with(
                     17usize,
                     FailOnceCleanup {
-                        calls: AtomicUsize::new(0),
+                        calls: Atomic::<usize>::new(0),
                         resource_id: Arc::clone(&cleanup_resource_id),
                     },
                 )
@@ -480,14 +479,14 @@ fn transfer_recovery(recovery: RecoveryHandle, recovery_store: &RecoveryStore) {
 }
 
 struct FailOnceCleanup {
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
     resource_id: Arc<Mutex<Option<ResourceId>>>,
 }
 
 impl AsyncCleanup<usize> for FailOnceCleanup {
     fn cleanup(self: Arc<Self>, resource: usize, _context: CleanupContext) -> CleanupFuture<usize> {
         Box::pin(async move {
-            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.calls.seq_cst().fetch_add(1) == 0 {
                 return CleanupOutcome::Failed {
                     failure: CleanupFailure {
                         resource_id: self.resource_id.lock().expect("resource ID lock").expect("resource ID"),
@@ -519,7 +518,7 @@ fn controlled_recovery_transfer(recovery_store: &RecoveryStore) {
                 .manage_with(
                     17usize,
                     FailOnceCleanup {
-                        calls: AtomicUsize::new(0),
+                        calls: Atomic::<usize>::new(0),
                         resource_id: Arc::clone(&cleanup_resource_id),
                     },
                 )

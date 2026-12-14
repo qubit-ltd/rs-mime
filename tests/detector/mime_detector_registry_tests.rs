@@ -6,12 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::process::Command;
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -357,13 +355,13 @@ fn test_global_registry_shares_app_provider_with_library_x() {
 #[derive(Debug)]
 struct CountedAsyncRegistryProvider {
     descriptor: ProviderDescriptor,
-    creations: Arc<AtomicUsize>,
+    creations: Arc<Atomic<usize>>,
 }
 
 #[derive(Debug)]
 struct FailingAsyncRegistryProvider {
     descriptor: ProviderDescriptor,
-    creations: Arc<AtomicUsize>,
+    creations: Arc<Atomic<usize>>,
     initialization_failure: bool,
 }
 
@@ -379,7 +377,7 @@ impl AsyncMimeDetectorProvider for FailingAsyncRegistryProvider {
         _config: &MimeConfig,
         _services: &MimeExecutionServices,
     ) -> Result<Arc<dyn qubit_mime::AsyncMimeDetectorBackend>, MimeError> {
-        self.creations.fetch_add(1, Ordering::SeqCst);
+        self.creations.seq_cst().fetch_add(1);
         if self.initialization_failure {
             Err(MimeError::DetectorBackend {
                 backend: "test".to_owned(),
@@ -403,7 +401,7 @@ impl qubit_mime::AsyncMimeDetectorProvider for CountedAsyncRegistryProvider {
         _config: &MimeConfig,
         _services: &qubit_mime::MimeExecutionServices,
     ) -> Result<Arc<dyn qubit_mime::AsyncMimeDetectorBackend>, qubit_mime::MimeError> {
-        self.creations.fetch_add(1, Ordering::SeqCst);
+        self.creations.seq_cst().fetch_add(1);
         Err(qubit_mime::MimeError::AsyncUnsupported)
     }
 }
@@ -411,7 +409,7 @@ impl qubit_mime::AsyncMimeDetectorProvider for CountedAsyncRegistryProvider {
 #[test]
 fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_atomic() {
     let registry = MimeDetectorRegistry::default();
-    let creations = Arc::new(AtomicUsize::new(0));
+    let creations = Arc::new(Atomic::<usize>::new(0));
     let provider = CountedAsyncRegistryProvider {
         descriptor: ProviderDescriptor::new(ProviderId::new("async-owner").unwrap())
             .with_aliases(["async-alias"])
@@ -432,7 +430,7 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
     );
     assert_eq!(
         0,
-        creations.load(Ordering::SeqCst),
+        creations.load_seq_cst(),
         "registration must not construct a backend"
     );
 
@@ -441,12 +439,12 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
         descriptor: ProviderDescriptor::new(ProviderId::new("partial-registration").unwrap())
             .with_aliases(["async-alias"])
             .unwrap(),
-        creations: Arc::new(AtomicUsize::new(0)),
+        creations: Arc::new(Atomic::<usize>::new(0)),
     };
     assert!(clone.register_async_provider(conflicting_provider).is_err());
     assert_eq!(
         0,
-        creations.load(Ordering::SeqCst),
+        creations.load_seq_cst(),
         "rejected registration must not construct a backend"
     );
 
@@ -466,7 +464,7 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
     ));
     assert_eq!(
         1,
-        creations.load(Ordering::SeqCst),
+        creations.load_seq_cst(),
         "clone should resolve the registered alias"
     );
 
@@ -477,7 +475,7 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
     assert!(error.to_string().contains("partial-registration"));
     assert_eq!(
         1,
-        creations.load(Ordering::SeqCst),
+        creations.load_seq_cst(),
         "failed alias collision must not install the attempted provider's canonical ID",
     );
 
@@ -491,7 +489,7 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
     );
     assert_eq!(
         2,
-        creations.load(Ordering::SeqCst),
+        creations.load_seq_cst(),
         "a canonical selector and its alias must not invoke one provider twice",
     );
 }
@@ -499,8 +497,8 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
 #[test]
 fn test_async_detector_absence_fallback_tries_next_registered_factory() {
     let registry = MimeDetectorRegistry::default();
-    let first_creations = Arc::new(AtomicUsize::new(0));
-    let second_creations = Arc::new(AtomicUsize::new(0));
+    let first_creations = Arc::new(Atomic::<usize>::new(0));
+    let second_creations = Arc::new(Atomic::<usize>::new(0));
     for (id, creations) in [
         ("async-unsupported-first", Arc::clone(&first_creations)),
         ("async-unsupported-second", Arc::clone(&second_creations)),
@@ -519,10 +517,10 @@ fn test_async_detector_absence_fallback_tries_next_registered_factory() {
     let result = registry.create_async_backend(&selection, &MimeConfig::default(), &services());
 
     assert!(matches!(result, Err(MimeError::AsyncUnsupported)));
-    assert_eq!(1, first_creations.load(Ordering::SeqCst));
+    assert_eq!(1, first_creations.load_seq_cst());
     assert_eq!(
         1,
-        second_creations.load(Ordering::SeqCst),
+        second_creations.load_seq_cst(),
         "AsyncUnsupported is absence and should fall through"
     );
 }
@@ -533,8 +531,8 @@ fn test_async_detector_fallback_policies_classify_factory_errors() {
     let config = MimeConfig::default();
 
     let never_registry = MimeDetectorRegistry::default();
-    let never_first = Arc::new(AtomicUsize::new(0));
-    let never_second = Arc::new(AtomicUsize::new(0));
+    let never_first = Arc::new(Atomic::<usize>::new(0));
+    let never_second = Arc::new(Atomic::<usize>::new(0));
     for (id, creations) in [
         ("never-first", Arc::clone(&never_first)),
         ("never-second", Arc::clone(&never_second)),
@@ -554,12 +552,12 @@ fn test_async_detector_fallback_policies_classify_factory_errors() {
         never_registry.create_async_backend(&never, &config, &services),
         Err(MimeError::AsyncUnsupported)
     ));
-    assert_eq!(1, never_first.load(Ordering::SeqCst));
-    assert_eq!(0, never_second.load(Ordering::SeqCst));
+    assert_eq!(1, never_first.load_seq_cst());
+    assert_eq!(0, never_second.load_seq_cst());
 
     let absence_registry = MimeDetectorRegistry::default();
-    let absence_first = Arc::new(AtomicUsize::new(0));
-    let absence_second = Arc::new(AtomicUsize::new(0));
+    let absence_first = Arc::new(Atomic::<usize>::new(0));
+    let absence_second = Arc::new(Atomic::<usize>::new(0));
     for (id, creations) in [
         ("init-failure-first", Arc::clone(&absence_first)),
         ("init-failure-second", Arc::clone(&absence_second)),
@@ -579,8 +577,8 @@ fn test_async_detector_fallback_policies_classify_factory_errors() {
         .create_async_backend(&on_absence, &config, &services)
         .expect_err("initialization errors are not absence");
     assert!(error.to_string().contains("init-failure-first"));
-    assert_eq!(1, absence_first.load(Ordering::SeqCst));
-    assert_eq!(0, absence_second.load(Ordering::SeqCst));
+    assert_eq!(1, absence_first.load_seq_cst());
+    assert_eq!(0, absence_second.load_seq_cst());
 
     let any_error = ProviderSelection::chain(["init-failure-first", "init-failure-second"])
         .unwrap()
@@ -589,15 +587,15 @@ fn test_async_detector_fallback_policies_classify_factory_errors() {
         .create_async_backend(&any_error, &config, &services)
         .expect_err("OnAnyError should continue after initialization failure");
     assert!(error.to_string().contains("init-failure-second"));
-    assert_eq!(2, absence_first.load(Ordering::SeqCst));
-    assert_eq!(1, absence_second.load(Ordering::SeqCst));
+    assert_eq!(2, absence_first.load_seq_cst());
+    assert_eq!(1, absence_second.load_seq_cst());
 }
 
 #[test]
 fn test_async_detector_auto_uses_priority_and_stable_builtin_preference() {
     let registry = MimeDetectorRegistry::default();
-    let low_priority = Arc::new(AtomicUsize::new(0));
-    let high_priority = Arc::new(AtomicUsize::new(0));
+    let low_priority = Arc::new(Atomic::<usize>::new(0));
+    let high_priority = Arc::new(Atomic::<usize>::new(0));
     registry
         .register_async_provider(FailingAsyncRegistryProvider {
             descriptor: ProviderDescriptor::new(ProviderId::new("auto-low").unwrap()).with_priority(-1),
@@ -617,15 +615,15 @@ fn test_async_detector_auto_uses_priority_and_stable_builtin_preference() {
         .create_async_backend(&ProviderSelection::auto(), &MimeConfig::default(), &services())
         .expect_err("the highest priority initialization failure should stop Auto fallback");
     assert!(error.to_string().contains("auto-high"));
-    assert_eq!(1, high_priority.load(Ordering::SeqCst));
-    assert_eq!(0, low_priority.load(Ordering::SeqCst));
+    assert_eq!(1, high_priority.load_seq_cst());
+    assert_eq!(0, low_priority.load_seq_cst());
 }
 
 #[test]
 fn test_async_detector_auto_breaks_equal_priority_by_canonical_id() {
     let registry = MimeDetectorRegistry::default();
-    let alpha = Arc::new(AtomicUsize::new(0));
-    let zeta = Arc::new(AtomicUsize::new(0));
+    let alpha = Arc::new(Atomic::<usize>::new(0));
+    let zeta = Arc::new(Atomic::<usize>::new(0));
     for (id, creations) in [
         ("auto-tie-zeta", Arc::clone(&zeta)),
         ("auto-tie-alpha", Arc::clone(&alpha)),
@@ -643,8 +641,8 @@ fn test_async_detector_auto_breaks_equal_priority_by_canonical_id() {
         .create_async_backend(&ProviderSelection::auto(), &MimeConfig::default(), &services())
         .expect_err("the lexically first tied candidate should fail first");
     assert!(error.to_string().contains("auto-tie-alpha"), "{error}");
-    assert_eq!(1, alpha.load(Ordering::SeqCst));
-    assert_eq!(0, zeta.load(Ordering::SeqCst));
+    assert_eq!(1, alpha.load_seq_cst());
+    assert_eq!(0, zeta.load_seq_cst());
 }
 
 #[test]
@@ -685,7 +683,7 @@ fn test_async_registry_seal_rejects_registration_through_clone_and_keeps_existin
 struct ReentrantDetectorProvider {
     registry: MimeDetectorRegistry,
     descriptor: ProviderDescriptor,
-    reentry_succeeded: Arc<AtomicBool>,
+    reentry_succeeded: Arc<Atomic<bool>>,
 }
 
 impl ProviderMetadata for ReentrantDetectorProvider {
@@ -706,10 +704,7 @@ impl AsyncMimeDetectorProvider for ReentrantDetectorProvider {
             let succeeded = registry.register_async_provider(RepositoryMimeDetectorProvider).is_ok();
             let _ = sender.send(succeeded);
         });
-        self.reentry_succeeded.store(
-            receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false),
-            Ordering::SeqCst,
-        );
+        self.reentry_succeeded.store_seq_cst(receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false));
         Err(MimeError::AsyncUnsupported)
     }
 }
@@ -717,7 +712,7 @@ impl AsyncMimeDetectorProvider for ReentrantDetectorProvider {
 #[test]
 fn test_async_detector_factory_runs_without_holding_catalog_lock() {
     let registry = MimeDetectorRegistry::default();
-    let reentry_succeeded = Arc::new(AtomicBool::new(false));
+    let reentry_succeeded = Arc::new(Atomic::<bool>::new(false));
     registry
         .register_async_provider(ReentrantDetectorProvider {
             registry: registry.clone(),
@@ -745,7 +740,7 @@ fn test_async_detector_factory_runs_without_holding_catalog_lock() {
             .is_err()
     );
     assert!(
-        reentry_succeeded.load(Ordering::SeqCst),
+        reentry_succeeded.load_seq_cst(),
         "factory callback could not register another provider"
     );
 }
@@ -865,7 +860,7 @@ fn test_builtin_async_providers_create_backends_without_spawning_commands() {
     let registry = MimeDetectorRegistry::builtin();
     let services = services();
     let config = MimeConfig::default();
-    let external_creations = Arc::new(AtomicUsize::new(0));
+    let external_creations = Arc::new(Atomic::<usize>::new(0));
     registry
         .register_async_provider(FailingAsyncRegistryProvider {
             descriptor: ProviderDescriptor::new(ProviderId::new("external-high-priority").unwrap())
@@ -879,7 +874,7 @@ fn test_builtin_async_providers_create_backends_without_spawning_commands() {
         .create_async_backend(&ProviderSelection::auto(), &config, &services)
         .expect("automatic async selection should keep the built-in repository ahead of externals");
     assert_eq!("repository", auto_id);
-    assert_eq!(0, external_creations.load(Ordering::SeqCst));
+    assert_eq!(0, external_creations.load_seq_cst());
     assert!(matches!(
         auto_backend.content_requirement(),
         ContentRequirement::Prefix(_)
@@ -1041,7 +1036,7 @@ fn test_sync_and_async_mime_selectors_share_canonical_identity() {
                 descriptor: ProviderDescriptor::new(ProviderId::new("mime-async-owner").unwrap())
                     .with_aliases(["mime-sync-canonical"])
                     .unwrap(),
-                creations: Arc::new(AtomicUsize::new(0)),
+                creations: Arc::new(Atomic::<usize>::new(0)),
             })
             .is_err(),
         "async alias must not claim a sync canonical ID"
@@ -1053,7 +1048,7 @@ fn test_sync_and_async_mime_selectors_share_canonical_identity() {
             descriptor: ProviderDescriptor::new(ProviderId::new("mime-async-canonical").unwrap())
                 .with_aliases(["mime-cross-alias"])
                 .unwrap(),
-            creations: Arc::new(AtomicUsize::new(0)),
+            creations: Arc::new(Atomic::<usize>::new(0)),
         })
         .unwrap();
     assert!(
@@ -1096,7 +1091,7 @@ fn test_sync_and_async_mime_selectors_share_canonical_identity() {
         reverse
             .register_async_provider(CountedAsyncRegistryProvider {
                 descriptor: ProviderDescriptor::new(ProviderId::new("mime-alias-first").unwrap()),
-                creations: Arc::new(AtomicUsize::new(0)),
+                creations: Arc::new(Atomic::<usize>::new(0)),
             })
             .is_err(),
         "async canonical ID must not claim an existing sync alias"
@@ -1119,7 +1114,7 @@ fn test_sync_and_async_mime_selectors_share_canonical_identity() {
                 descriptor: ProviderDescriptor::new(ProviderId::new("mime-async-alias-owner").unwrap())
                     .with_aliases(["mime-shared-alias"])
                     .unwrap(),
-                creations: Arc::new(AtomicUsize::new(0)),
+                creations: Arc::new(Atomic::<usize>::new(0)),
             })
             .is_err(),
         "async alias must not claim an existing sync alias"
@@ -1128,7 +1123,7 @@ fn test_sync_and_async_mime_selectors_share_canonical_identity() {
     registry
         .register_async_provider(CountedAsyncRegistryProvider {
             descriptor: ProviderDescriptor::new(ProviderId::new("mime-dual").unwrap()).with_priority(10),
-            creations: Arc::new(AtomicUsize::new(0)),
+            creations: Arc::new(Atomic::<usize>::new(0)),
         })
         .unwrap();
     registry
@@ -1157,14 +1152,14 @@ fn test_async_auto_uses_async_priority_for_a_shared_sync_canonical_id() {
             TestProviderBehavior::Success("application/x-sync"),
         ))
         .unwrap();
-    let shared_creations = Arc::new(AtomicUsize::new(0));
+    let shared_creations = Arc::new(Atomic::<usize>::new(0));
     registry
         .register_async_provider(CountedAsyncRegistryProvider {
             descriptor: ProviderDescriptor::new(ProviderId::new("mime-shared-priority").unwrap()).with_priority(0),
             creations: Arc::clone(&shared_creations),
         })
         .unwrap();
-    let higher_async_creations = Arc::new(AtomicUsize::new(0));
+    let higher_async_creations = Arc::new(Atomic::<usize>::new(0));
     registry
         .register_async_provider(CountedAsyncRegistryProvider {
             descriptor: ProviderDescriptor::new(ProviderId::new("mime-higher-async").unwrap()).with_priority(10),
@@ -1177,20 +1172,20 @@ fn test_async_auto_uses_async_priority_for_a_shared_sync_canonical_id() {
             .create_async_backend(&selection, &MimeConfig::default(), &services())
             .is_err()
     );
-    assert_eq!(1, higher_async_creations.load(Ordering::SeqCst));
-    assert_eq!(0, shared_creations.load(Ordering::SeqCst));
+    assert_eq!(1, higher_async_creations.load_seq_cst());
+    assert_eq!(0, shared_creations.load_seq_cst());
 }
 
 #[derive(Debug)]
 struct ReentrantMimeDescriptorProvider {
     registry: MimeDetectorRegistry,
     descriptor: ProviderDescriptor,
-    entered: Arc<AtomicBool>,
+    entered: Arc<Atomic<bool>>,
 }
 
 impl ProviderMetadata for ReentrantMimeDescriptorProvider {
     fn descriptor(&self) -> ProviderDescriptor {
-        if !self.entered.swap(true, Ordering::SeqCst) {
+        if !self.entered.seq_cst().swap(true) {
             self.registry
                 .register(TestMimeDetectorProvider::new(
                     "mime-sync-descriptor-reentry",
@@ -1213,16 +1208,16 @@ impl ServiceProvider<MimeDetectorSpec> for ReentrantMimeDescriptorProvider {
 struct ReentrantAsyncMimeDescriptorProvider {
     registry: MimeDetectorRegistry,
     descriptor: ProviderDescriptor,
-    entered: Arc<AtomicBool>,
+    entered: Arc<Atomic<bool>>,
 }
 
 impl ProviderMetadata for ReentrantAsyncMimeDescriptorProvider {
     fn descriptor(&self) -> ProviderDescriptor {
-        if !self.entered.swap(true, Ordering::SeqCst) {
+        if !self.entered.seq_cst().swap(true) {
             self.registry
                 .register_async_provider(CountedAsyncRegistryProvider {
                     descriptor: ProviderDescriptor::new(ProviderId::new("mime-async-descriptor-reentry").unwrap()),
-                    creations: Arc::new(AtomicUsize::new(0)),
+                    creations: Arc::new(Atomic::<usize>::new(0)),
                 })
                 .expect("descriptor callback should reenter async registration");
         }
@@ -1243,7 +1238,7 @@ impl AsyncMimeDetectorProvider for ReentrantAsyncMimeDescriptorProvider {
 #[test]
 fn test_mime_descriptor_callbacks_can_reenter_both_registries() {
     let registry = MimeDetectorRegistry::default();
-    let sync_entered = Arc::new(AtomicBool::new(false));
+    let sync_entered = Arc::new(Atomic::<bool>::new(false));
     registry
         .register(ReentrantMimeDescriptorProvider {
             registry: registry.clone(),
@@ -1251,7 +1246,7 @@ fn test_mime_descriptor_callbacks_can_reenter_both_registries() {
             entered: Arc::clone(&sync_entered),
         })
         .expect("sync descriptor reentry should complete");
-    assert!(sync_entered.load(Ordering::SeqCst));
+    assert!(sync_entered.load_seq_cst());
     assert!(
         registry
             .provider_ids()
@@ -1260,7 +1255,7 @@ fn test_mime_descriptor_callbacks_can_reenter_both_registries() {
     );
 
     let registry = MimeDetectorRegistry::default();
-    let async_entered = Arc::new(AtomicBool::new(false));
+    let async_entered = Arc::new(Atomic::<bool>::new(false));
     registry
         .register_async_provider(ReentrantAsyncMimeDescriptorProvider {
             registry: registry.clone(),
@@ -1268,7 +1263,7 @@ fn test_mime_descriptor_callbacks_can_reenter_both_registries() {
             entered: Arc::clone(&async_entered),
         })
         .expect("async descriptor reentry should complete");
-    assert!(async_entered.load(Ordering::SeqCst));
+    assert!(async_entered.load_seq_cst());
     assert!(
         registry
             .async_provider_ids()
