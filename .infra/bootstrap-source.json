@@ -110,9 +110,13 @@
       "executable": false,
       "sha256": "ea71008a199315f4cb5a3bcc6d48adb737fe396c9dee2abc97436e0e586746f6"
     },
+    ".infra/dependency/policy/baselines/v2026.12.14.txt": {
+      "executable": false,
+      "sha256": "8dd175230b7e3cd6bb8facf6db752dc34f024e913dc3b73a39e8a5e13fbd46ac"
+    },
     ".infra/dependency/policy/current.toml": {
       "executable": false,
-      "sha256": "f5e83d591d01c513ea201b5724a40826acbde6793b881cd83822a0e80b869e30"
+      "sha256": "c3d6bee4c2b378c30b05c7eadd5187cc7004190b64568c638d8802b0b24b29aa"
     },
     ".infra/lib/rs_infra_style_bootstrap.py": {
       "executable": false,

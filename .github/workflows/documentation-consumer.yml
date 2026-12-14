@@ -30,7 +30,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends ffmpeg file
       - name: Verify FFprobe version
         run: ffprobe -version
-      - name: Prepare pinned local path dependencies
+      - name: Prepare dev-starfish local path dependency graph
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Run real FFprobe integration smoke
         run: cargo test --locked --test mod real_ffprobe_integration_tests -- --ignored
