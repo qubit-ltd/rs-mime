@@ -124,8 +124,16 @@ impl AsyncMimeDetectorBackend for PrefixBackend {
                 let BorrowedMimeInput::ManagedProvider { session, .. } = input else {
                     panic!("managed prefix backend must receive the opened read session")
                 };
-                let mut bytes = vec![0; self.requirement];
-                session.read(&mut bytes).await?
+                let mut total = 0;
+                while total < self.requirement {
+                    let mut byte = [0];
+                    let count = session.read(&mut byte).await?;
+                    total += count;
+                    if count == 0 {
+                        break;
+                    }
+                }
+                total
             } else {
                 let BorrowedMimeInput::Bytes { content, extent, .. } = input else {
                     panic!("automatic prefix backend must receive bounded bytes")
@@ -175,9 +183,11 @@ struct CompleteBackend {
 struct ParentChildAccountingProvider {
     managed_reads: bool,
     submit_children: bool,
+    expect_child_budget_error: bool,
     child_runtime: Arc<Mutex<Option<MimeRuntime>>>,
     file_system: Arc<qubit_fs::AsyncFileSystem>,
     child_report_bytes: Arc<Mutex<Vec<u64>>>,
+    observed_budget_error: Arc<Mutex<Option<(u64, u64)>>>,
 }
 
 impl std::fmt::Debug for ParentChildAccountingProvider {
@@ -204,9 +214,11 @@ impl AsyncMimeDetectorProvider for ParentChildAccountingProvider {
         Ok(Arc::new(ParentChildAccountingBackend {
             managed_reads: self.managed_reads,
             submit_children: self.submit_children,
+            expect_child_budget_error: self.expect_child_budget_error,
             child_runtime: Arc::clone(&self.child_runtime),
             file_system: Arc::clone(&self.file_system),
             child_report_bytes: Arc::clone(&self.child_report_bytes),
+            observed_budget_error: Arc::clone(&self.observed_budget_error),
         }))
     }
 }
@@ -214,9 +226,11 @@ impl AsyncMimeDetectorProvider for ParentChildAccountingProvider {
 struct ParentChildAccountingBackend {
     managed_reads: bool,
     submit_children: bool,
+    expect_child_budget_error: bool,
     child_runtime: Arc<Mutex<Option<MimeRuntime>>>,
     file_system: Arc<qubit_fs::AsyncFileSystem>,
     child_report_bytes: Arc<Mutex<Vec<u64>>>,
+    observed_budget_error: Arc<Mutex<Option<(u64, u64)>>>,
 }
 
 impl std::fmt::Debug for ParentChildAccountingBackend {
@@ -258,6 +272,33 @@ impl AsyncMimeDetectorBackend for ParentChildAccountingBackend {
                         }
                         true
                     } else {
+                        if self.expect_child_budget_error {
+                            loop {
+                                let mut bytes = [0; 4];
+                                match session.read(&mut bytes).await {
+                                    Ok(0) => {
+                                        return Err(MimeError::InvalidClassifierInput {
+                                            reason: "prefix session returned EOF before its logical window ended".into(),
+                                        });
+                                    }
+                                    Ok(_) => {}
+                                    Err(MimeError::BudgetExceeded {
+                                        kind: "read",
+                                        requested,
+                                        limit,
+                                    }) => {
+                                        *self.observed_budget_error.lock().unwrap() =
+                                            Some((requested, limit));
+                                        return Err(MimeError::BudgetExceeded {
+                                            kind: "read",
+                                            requested,
+                                            limit,
+                                        });
+                                    }
+                                    Err(other) => return Err(other),
+                                }
+                            }
+                        }
                         let reads = if filename == Some("child-a") { 2 } else { 1 };
                         for _ in 0..reads {
                             let mut bytes = [0; 4];
@@ -278,7 +319,12 @@ impl AsyncMimeDetectorBackend for ParentChildAccountingBackend {
                     .unwrap()
                     .clone()
                     .expect("test runtime installed before parent submission");
-                for name in ["child-a", "child-b"] {
+                let child_names: &[&str] = if self.expect_child_budget_error {
+                    &["child-a"]
+                } else {
+                    &["child-a", "child-b"]
+                };
+                for name in child_names {
                     let mut child = runtime
                         .try_submit_detection_in(
                             scope,
@@ -288,17 +334,21 @@ impl AsyncMimeDetectorBackend for ParentChildAccountingBackend {
                             },
                             MimeOperationOptions {
                                 max_buffer_bytes: Some(4),
-                                max_read_bytes: Some(32),
+                                max_read_bytes: Some(if self.expect_child_budget_error { 8 } else { 32 }),
                                 ..Default::default()
                             },
                         )
                         .unwrap_or_else(|failure| panic!("{name} child rejected: {:?}", failure.reason));
-                    let report = match child
+                    let outcome = child
                         .wait_outcome()
                         .await
-                        .unwrap_or_else(|error| panic!("{name} child outcome unavailable: {error:?}"))
-                    {
+                        .unwrap_or_else(|error| panic!("{name} child outcome unavailable: {error:?}"));
+                    let report = match outcome {
                         qubit_operation::OperationOutcome::Succeeded(report) => report,
+                        qubit_operation::OperationOutcome::Failed(MimeError::BudgetExceeded {
+                            kind: "read",
+                            ..
+                        }) if self.expect_child_budget_error => continue,
                         other => panic!("{name} child should succeed: {other:?}"),
                     };
                     self.child_report_bytes.lock().unwrap().push(report.budget.bytes_read);
@@ -430,6 +480,180 @@ fn test_managed_prefix_backend_observes_static_cap_and_natural_eof() {
 }
 
 #[test]
+fn test_managed_sequential_prefix_window_stops_repeated_reads_without_spending_extra_budget() {
+    let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
+    let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
+    let services =
+        MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
+    services.prepare().unwrap();
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+    let calls = Arc::new(Atomic::<usize>::new(0));
+    let registry = MimeDetectorRegistry::default();
+    registry
+        .register_async_provider(PrefixProvider {
+            requirement: 1,
+            managed_reads: true,
+            observed: Arc::clone(&observed),
+            calls: Arc::clone(&calls),
+        })
+        .unwrap();
+    let runtime = MimeRuntime::builtin()
+        .unwrap()
+        .with_execution_services(services.clone())
+        .with_async_provider_selection(
+            &registry,
+            &qubit_spi::ProviderSelection::named("prefix-runtime-test").unwrap(),
+        )
+        .unwrap();
+    let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec());
+    let provider_reads = Arc::clone(&filesystem.read_calls);
+    let filesystem = qubit_fs::AsyncFileSystem::from_spi(filesystem).unwrap();
+    let mut operation = runtime
+        .try_submit_detection(
+            OwnedMimeInput::Provider {
+                file_system: Arc::new(filesystem),
+                path: qubit_fs::Path::parse("/input").unwrap(),
+            },
+            MimeOperationOptions {
+                max_buffer_bytes: Some(8),
+                max_read_bytes: Some(8),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|failure| panic!("managed prefix operation rejected: {:?}", failure.reason));
+
+    match block_on(operation.wait_outcome()).unwrap() {
+        qubit_operation::OperationOutcome::Succeeded(report) => {
+            assert_eq!(report.inspected_extent, InspectedExtent::Prefix(1));
+            assert_eq!(report.budget.bytes_read, 1, "ancestor read meter");
+        }
+        other => panic!("managed prefix operation failed: {other:?}"),
+    }
+    assert_eq!(observed.load_seq_cst(), 1, "backend receives at most the logical window");
+    assert_eq!(provider_reads.load_seq_cst(), 1, "window exhaustion does not call the provider again");
+    assert_eq!(calls.load_seq_cst(), 1);
+    let shutdown = services.shutdown();
+    assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
+    assert!(shutdown.stop_services().unwrap().services_stopped);
+}
+
+#[test]
+fn test_managed_sequential_zero_prefix_window_skips_provider_reads() {
+    let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
+    let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
+    let services =
+        MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
+    services.prepare().unwrap();
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+    let registry = MimeDetectorRegistry::default();
+    registry
+        .register_async_provider(PrefixProvider {
+            requirement: 0,
+            managed_reads: true,
+            observed: Arc::clone(&observed),
+            calls: Arc::new(Atomic::<usize>::new(0)),
+        })
+        .unwrap();
+    let runtime = MimeRuntime::builtin()
+        .unwrap()
+        .with_execution_services(services.clone())
+        .with_async_provider_selection(
+            &registry,
+            &qubit_spi::ProviderSelection::named("prefix-runtime-test").unwrap(),
+        )
+        .unwrap();
+    let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec());
+    let provider_reads = Arc::clone(&filesystem.read_calls);
+    let filesystem = qubit_fs::AsyncFileSystem::from_spi(filesystem).unwrap();
+    let mut operation = runtime
+        .try_submit_detection(
+            OwnedMimeInput::Provider {
+                file_system: Arc::new(filesystem),
+                path: qubit_fs::Path::parse("/input").unwrap(),
+            },
+            MimeOperationOptions {
+                max_buffer_bytes: Some(8),
+                max_read_bytes: Some(8),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|failure| panic!("zero-prefix operation rejected: {:?}", failure.reason));
+
+    match block_on(operation.wait_outcome()).unwrap() {
+        qubit_operation::OperationOutcome::Succeeded(report) => {
+            assert_eq!(report.inspected_extent, InspectedExtent::Prefix(0));
+            assert_eq!(report.budget.bytes_read, 0);
+        }
+        other => panic!("zero-prefix operation failed: {other:?}"),
+    }
+    assert_eq!(observed.load_seq_cst(), 0);
+    assert_eq!(provider_reads.load_seq_cst(), 0, "zero window performs no provider I/O");
+    let shutdown = services.shutdown();
+    assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
+    assert!(shutdown.stop_services().unwrap().services_stopped);
+}
+
+#[test]
+fn test_managed_sequential_prefix_returns_budget_error_when_request_budget_exhausts() {
+    let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
+    let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
+    let services =
+        MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
+    services.prepare().unwrap();
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+    let registry = MimeDetectorRegistry::default();
+    registry
+        .register_async_provider(PrefixProvider {
+            requirement: 8,
+            managed_reads: true,
+            observed: Arc::clone(&observed),
+            calls: Arc::new(Atomic::<usize>::new(0)),
+        })
+        .unwrap();
+    let runtime = MimeRuntime::builtin()
+        .unwrap()
+        .with_execution_services(services.clone())
+        .with_async_provider_selection(
+            &registry,
+            &qubit_spi::ProviderSelection::named("prefix-runtime-test").unwrap(),
+        )
+        .unwrap();
+    let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec());
+    let provider_reads = Arc::clone(&filesystem.read_calls);
+    let filesystem = qubit_fs::AsyncFileSystem::from_spi(filesystem).unwrap();
+    let mut operation = runtime
+        .try_submit_detection(
+            OwnedMimeInput::Provider {
+                file_system: Arc::new(filesystem),
+                path: qubit_fs::Path::parse("/input").unwrap(),
+            },
+            MimeOperationOptions {
+                max_buffer_bytes: Some(8),
+                max_read_bytes: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|failure| panic!("request-budget prefix operation rejected: {:?}", failure.reason));
+
+    match block_on(operation.wait_outcome()).unwrap() {
+        qubit_operation::OperationOutcome::Failed(MimeError::BudgetExceeded {
+            kind: "read",
+            requested,
+            limit,
+        }) => {
+            assert_eq!(requested, 1, "the next non-empty read requests one byte");
+            assert_eq!(limit, 0, "the request has no read allowance remaining");
+        }
+        other => panic!("a non-empty read with logical prefix remaining must return BudgetExceeded, not EOF: {other:?}"),
+    }
+    assert_eq!(provider_reads.load_seq_cst(), 1, "provider receives only the permitted byte");
+    assert_eq!(observed.load_seq_cst(), usize::MAX, "backend does not report a completed prefix after failure");
+    let shutdown = services.shutdown();
+    assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
+    assert!(shutdown.stop_services().unwrap().services_stopped);
+}
+
+#[test]
 fn test_automatic_prefix_backend_observes_static_cap_and_natural_eof() {
     for (name, content, cap, expected) in [
         ("static-cap", b"abcdefgh".as_slice(), 4usize, 4usize),
@@ -541,28 +765,33 @@ fn test_complete_managed_provider_reports_repeated_same_object_reads() {
 
 #[test]
 fn test_parent_and_child_reports_count_local_bytes_across_input_routes() {
-    for (route, parent_bytes, root_limit, managed_reads) in [
-        (ParentInputRoute::Bytes, 0u64, 12u64, false),
-        (ParentInputRoute::AutomaticPrefix, 4, 16, false),
-        (ParentInputRoute::ManagedProvider, 8, 20, true),
+    for (route, parent_bytes, root_limit, managed_reads, expect_child_budget_error) in [
+        (ParentInputRoute::Bytes, 0u64, 12u64, false, false),
+        (ParentInputRoute::AutomaticPrefix, 4, 16, false, false),
+        (ParentInputRoute::ManagedProvider, 8, 20, true, false),
+        (ParentInputRoute::Bytes, 0, 2, false, true),
     ] {
         let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
         let group = manager.group(qubit_operation::GroupOptions { capacity: 4 }).unwrap();
         let services =
             MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 32).unwrap();
         services.prepare().unwrap();
-        let file_system =
-            Arc::new(qubit_fs::AsyncFileSystem::from_spi(PrefixFileSystem::new(b"abcdefgh".to_vec())).unwrap());
+        let provider = PrefixFileSystem::new(b"abcdefgh".to_vec());
+        let provider_bytes = Arc::clone(&provider.bytes_returned);
+        let file_system = Arc::new(qubit_fs::AsyncFileSystem::from_spi(provider).unwrap());
         let child_runtime = Arc::new(Mutex::new(None));
         let child_report_bytes = Arc::new(Mutex::new(Vec::new()));
+        let observed_budget_error = Arc::new(Mutex::new(None));
         let child_registry = MimeDetectorRegistry::default();
         child_registry
             .register_async_provider(ParentChildAccountingProvider {
                 managed_reads: true,
                 submit_children: false,
+                expect_child_budget_error,
                 child_runtime: Arc::new(Mutex::new(None)),
                 file_system: Arc::clone(&file_system),
                 child_report_bytes: Arc::clone(&child_report_bytes),
+                observed_budget_error: Arc::clone(&observed_budget_error),
             })
             .unwrap();
         let child_runtime_instance = MimeRuntime::builtin()
@@ -579,9 +808,11 @@ fn test_parent_and_child_reports_count_local_bytes_across_input_routes() {
             .register_async_provider(ParentChildAccountingProvider {
                 managed_reads,
                 submit_children: true,
+                expect_child_budget_error,
                 child_runtime: Arc::clone(&child_runtime),
                 file_system: Arc::clone(&file_system),
                 child_report_bytes: Arc::clone(&child_report_bytes),
+                observed_budget_error: Arc::clone(&observed_budget_error),
             })
             .unwrap();
         let runtime = MimeRuntime::builtin()
@@ -619,10 +850,19 @@ fn test_parent_and_child_reports_count_local_bytes_across_input_routes() {
 
         assert_eq!(parent_bytes, report.budget.bytes_read, "parent own bytes for {route:?}");
         assert_eq!(
-            vec![8, 4],
+            if expect_child_budget_error { Vec::new() } else { vec![8, 4] },
             *child_report_bytes.lock().unwrap(),
-            "child reports must count their own repeated reads and share the parent's remaining quota"
+            "child reports must reflect successful child reads and shared quota"
         );
+        if expect_child_budget_error {
+            assert_eq!(provider_bytes.load_seq_cst(), 2, "only the ancestor-permitted provider bytes are returned");
+            assert_eq!(
+                *observed_budget_error.lock().unwrap(),
+                Some((1, 0)),
+                "the next non-empty child read reports shared ancestor budget exhaustion, not EOF"
+            );
+            assert_eq!(report.budget.bytes_read, 0, "the Bytes parent performs no provider reads");
+        }
         *child_runtime.lock().unwrap() = None;
         let shutdown = services.shutdown();
         assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -986,6 +1226,7 @@ struct PrefixFileSystem {
     content: Vec<u8>,
     max_read: usize,
     read_calls: Arc<Atomic<usize>>,
+    bytes_returned: Arc<Atomic<usize>>,
     first_read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     open_hook: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -1022,6 +1263,7 @@ impl PrefixFileSystem {
             content,
             max_read: usize::MAX,
             read_calls: Arc::new(Atomic::<usize>::new(0)),
+            bytes_returned: Arc::new(Atomic::<usize>::new(0)),
             first_read_hook: None,
             open_hook: None,
         }
@@ -1064,6 +1306,7 @@ impl qubit_fs::spi::AsyncFileSystemSpi for PrefixFileSystem {
             offset: 0,
             max_read: self.max_read,
             read_calls: Arc::clone(&self.read_calls),
+            bytes_returned: Arc::clone(&self.bytes_returned),
             first_read_hook: self.first_read_hook.clone(),
         };
         let open_hook = self.open_hook.clone();
@@ -1122,6 +1365,7 @@ struct PrefixInput {
     offset: usize,
     max_read: usize,
     read_calls: Arc<Atomic<usize>>,
+    bytes_returned: Arc<Atomic<usize>>,
     first_read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -1140,6 +1384,7 @@ impl qubit_io::AsyncInput for PrefixInput {
             .min(self.content.len().saturating_sub(self.offset));
         output[index..index + read].copy_from_slice(&self.content[self.offset..self.offset + read]);
         self.offset += read;
+        self.bytes_returned.seq_cst().fetch_add(read);
         if self.read_calls.seq_cst().fetch_add(1) == 0
             && let Some(hook) = &self.first_read_hook
         {

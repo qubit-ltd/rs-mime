@@ -669,12 +669,16 @@ operation has consumed that allowance first, the current operation fails with
 prefix window. A backend that needs a minimum length must check the actual byte
 count and return its own typed error.
 
-Read sequentially until `read()` returns zero to observe EOF; a short read alone
-does not prove EOF. Use `read_at(offset, buffer)` to sample the same opened
-object. Each call is charged independently, including repeated or overlapping
-samples. Each call is clipped to the available read allowance, while temporary
-scratch memory is reserved independently. Do not reopen the path or retry
-through an unmetered handle.
+For a `Prefix(n)` session, sequential reads stop at the logical prefix end.
+After `n` bytes have been returned, `read()` returns zero without calling the
+provider or consuming more read allowance; this does not prove provider EOF.
+Before the prefix ends, a zero return from a nonempty buffer indicates natural
+EOF. For `Complete`, keep reading until provider EOF. A complete object whose
+length exactly uses the remaining request or ancestor allowance may fail with
+`MimeError::BudgetExceeded` on the extra nonempty read needed to confirm EOF;
+leave read allowance for that probe. Empty buffers return zero without probing.
+
+Use sequential reads for a sequential session:
 
 ```rust,ignore
 let mut buffer = [0; 4096];
@@ -683,14 +687,25 @@ loop {
     if count == 0 { break; } // EOF
     inspect(&buffer[..count]);
 }
+```
 
+Only when the backend declares `RandomAccessCapability::SamplesSameObject` is
+the session opened for random access, and only then should it call
+`read_at(offset, buffer)` to sample that same opened object. Each random-access
+call is charged independently, including repeated or overlapping samples.
+Both read modes are clipped to the available read allowance, while temporary
+scratch memory is reserved independently. Do not reopen the path or retry
+through an unmetered handle.
+
+```rust,ignore
 let mut sample = [0; 512];
 let count = session.read_at(1024, &mut sample).await?;
 inspect_sample(&sample[..count]);
 ```
 
-Each session read is clipped to the caller's buffer, the payload limit, the
-remaining request and ancestor read allowances, and an 8 KiB chunk. The runtime
+Each session read is clipped to the caller's buffer, the logical prefix window
+for sequential `Prefix(n)` sessions, the payload limit, the remaining request
+and ancestor read allowances, and an 8 KiB chunk. The runtime
 separately reserves service owned-memory capacity for private scratch before
 provider I/O, then copies only successfully returned bytes into the backend
 buffer. Provider errors do not expose partial scratch data. EOF returns zero,

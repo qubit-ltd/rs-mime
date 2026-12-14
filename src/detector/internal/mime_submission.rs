@@ -374,6 +374,10 @@ async fn detect_inner(request: MimeSubmission) -> MimeResult<MimeDetectionReport
                     )
                     .await?
                 } else {
+                    let logical_window = match read_plan.requirement {
+                        ContentRequirement::Prefix(required) => Some(required),
+                        ContentRequirement::Complete => None,
+                    };
                     MeteredReadSession::open_sequential(
                         &file_system,
                         &path,
@@ -382,6 +386,7 @@ async fn detect_inner(request: MimeSubmission) -> MimeResult<MimeDetectionReport
                         _scope.context().clone(),
                         request_limit,
                         payload_limit,
+                        logical_window,
                     )
                     .await?
                 };

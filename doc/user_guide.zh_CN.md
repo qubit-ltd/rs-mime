@@ -505,10 +505,12 @@ EOF 也会使实际字节变少。提交阶段会预留 owned 缓冲区；预留
 从共享祖先树预留额度；若额度已被其他已接纳操作消耗，当前 operation 会以 `MimeError::BudgetExceeded { kind: "read", .. }` 失败。读取不会超过
 最终窗口。若 backend 需要最低字节数，必须检查实际长度并自行返回类型化错误。
 
-顺序读取应持续调用 `read()`，直到返回零以确认 EOF；单次短读不代表 EOF。调用 `read_at(offset, buffer)`
-可从同一个已打开对象采样。每次调用单独计费，重复或重叠的采样也会计费。session 会将单次调用裁切到请求与祖先的
-剩余额度；若读取额度已耗尽，或无法取得独立的 owned-memory scratch 许可，则返回相应的 typed budget error。
-不要重新打开路径或改用未受计量的 handle。
+对于 `Prefix(n)` session，顺序读取会在逻辑前缀结束时停止。已经返回 n 字节后，`read()` 返回零，且不会再次调用
+Provider 或消耗更多读取额度；这不表示 Provider 已到 EOF。前缀尚未结束时，非空 buffer 读取返回零表示自然 EOF。
+`Complete` 应持续读取到 Provider EOF。若完整对象长度刚好用尽请求或祖先剩余额度，则确认 EOF 所需的额外非空读取
+可能返回 `MimeError::BudgetExceeded`；请为该探测保留读取额度。空 buffer 返回零但不会探测 EOF。
+
+顺序 session 使用顺序读取示例：
 
 ```rust,ignore
 let mut buffer = [0; 4096];
@@ -517,14 +519,20 @@ loop {
     if count == 0 { break; } // EOF
     inspect(&buffer[..count]);
 }
+```
 
+只有 backend 声明 `RandomAccessCapability::SamplesSameObject` 时，session 才会以随机访问方式打开；此时才应调用
+`read_at(offset, buffer)` 从同一个已打开对象采样。每次随机访问调用单独计费，重复或重叠采样也会计费。两种读取方式都会
+裁切到可用读取额度，并独立预留临时 scratch 内存。不要重新打开路径或改用未受计量的 handle。
+
+```rust,ignore
 let mut sample = [0; 512];
 let count = session.read_at(1024, &mut sample).await?;
 inspect_sample(&sample[..count]);
 ```
 
-每次 session 读取都会受调用方 buffer、payload 上限、请求与祖先读取额度以及 8 KiB 分块上限共同约束，并可裁切到
-当前可用额度。runtime 会另行预留服务级 owned-memory 许可，用于 Provider I/O 前的私有 scratch，再把成功返回的字节复制给
+每次 session 读取都会受调用方 buffer、顺序 `Prefix(n)` session 的逻辑窗口、payload 上限、请求与祖先读取额度以及
+8 KiB 分块上限共同约束，并可裁切到当前可用额度。runtime 会另行预留服务级 owned-memory 许可，用于 Provider I/O 前的私有 scratch，再把成功返回的字节复制给
 backend。Provider 错误不会暴露暂存区中的部分数据。EOF 返回零；读取额度按实际返回字节计费，重复或重叠的
 `read_at` 采样会重复计费。每次读取的 scratch 上限与 backend 保留的输入内存或命令暂存内存是不同预算。
 
