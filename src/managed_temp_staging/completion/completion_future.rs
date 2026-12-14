@@ -74,8 +74,8 @@ impl<T> Drop for CompletionFuture<T> {
 mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
+    use qubit_atomic::RmwOrder;
     use std::task::Context;
     use std::task::Poll;
     use std::task::RawWaker;
@@ -85,22 +85,22 @@ mod tests {
 
     use super::super::completion_pair;
 
-    struct WakeCounter(AtomicUsize);
+    struct WakeCounter(Atomic<usize>);
     impl Wake for WakeCounter {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.rmw(RmwOrder::SeqCst).fetch_add(1);
         }
     }
 
     struct LockProbe {
         state: Arc<Mutex<super::super::Completion<usize>>>,
-        blocked: AtomicUsize,
+        blocked: Atomic<usize>,
     }
 
     impl LockProbe {
         fn inspect(&self) {
             if self.state.try_lock().is_err() {
-                self.blocked.fetch_add(1, Ordering::SeqCst);
+                self.blocked.rmw(RmwOrder::SeqCst).fetch_add(1);
             }
         }
     }
@@ -138,7 +138,7 @@ mod tests {
     fn lock_probe_waker(state: &Arc<Mutex<super::super::Completion<usize>>>) -> (Waker, Arc<LockProbe>) {
         let probe = Arc::new(LockProbe {
             state: Arc::clone(state),
-            blocked: AtomicUsize::new(0),
+            blocked: Atomic::<usize>::new(0),
         });
         let raw = RawWaker::new(Arc::into_raw(Arc::clone(&probe)).cast(), &PROBE_VTABLE);
         // SAFETY: each vtable operation reconstructs exactly one Arc reference.
@@ -149,14 +149,14 @@ mod tests {
     fn test_receiver_wakes_after_a_waiting_poll_and_takes_the_published_value() {
         let (sender, receiver) = completion_pair();
         let mut receiver = Box::pin(receiver);
-        let wake_counter = Arc::new(WakeCounter(AtomicUsize::new(0)));
+        let wake_counter = Arc::new(WakeCounter(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake_counter));
         let mut context = Context::from_waker(&waker);
 
         assert!(matches!(receiver.as_mut().poll(&mut context), Poll::Pending));
-        assert_eq!(0, wake_counter.0.load(Ordering::SeqCst));
+        assert_eq!(0, wake_counter.0.load_seq_cst());
         sender.complete("worker result");
-        assert_eq!(1, wake_counter.0.load(Ordering::SeqCst));
+        assert_eq!(1, wake_counter.0.load_seq_cst());
         assert!(matches!(
             receiver.as_mut().poll(&mut context),
             Poll::Ready("worker result")
@@ -168,7 +168,7 @@ mod tests {
         let (sender, receiver) = completion_pair();
         sender.complete("already available");
         let mut receiver = Box::pin(receiver);
-        let waker = Waker::from(Arc::new(WakeCounter(AtomicUsize::new(0))));
+        let waker = Waker::from(Arc::new(WakeCounter(Atomic::<usize>::new(0))));
         let mut context = Context::from_waker(&waker);
 
         assert!(matches!(
@@ -182,19 +182,19 @@ mod tests {
     fn test_receiver_replaces_stale_waker_with_latest_polling_task() {
         let (sender, receiver) = completion_pair();
         let mut receiver = Box::pin(receiver);
-        let first_counter = Arc::new(WakeCounter(AtomicUsize::new(0)));
+        let first_counter = Arc::new(WakeCounter(Atomic::<usize>::new(0)));
         let first_waker = Waker::from(Arc::clone(&first_counter));
         let mut first_context = Context::from_waker(&first_waker);
         assert!(matches!(receiver.as_mut().poll(&mut first_context), Poll::Pending));
 
-        let latest_counter = Arc::new(WakeCounter(AtomicUsize::new(0)));
+        let latest_counter = Arc::new(WakeCounter(Atomic::<usize>::new(0)));
         let latest_waker = Waker::from(Arc::clone(&latest_counter));
         let mut latest_context = Context::from_waker(&latest_waker);
         assert!(matches!(receiver.as_mut().poll(&mut latest_context), Poll::Pending));
 
         sender.complete("latest waiter");
-        assert_eq!(0, first_counter.0.load(Ordering::SeqCst));
-        assert_eq!(1, latest_counter.0.load(Ordering::SeqCst));
+        assert_eq!(0, first_counter.0.load_seq_cst());
+        assert_eq!(1, latest_counter.0.load_seq_cst());
         assert!(matches!(
             receiver.as_mut().poll(&mut latest_context),
             Poll::Ready("latest waiter")
@@ -219,8 +219,8 @@ mod tests {
         drop(first_waker);
         drop(latest_waker);
 
-        assert_eq!(0, first_probe.blocked.load(Ordering::SeqCst));
-        assert_eq!(0, latest_probe.blocked.load(Ordering::SeqCst));
+        assert_eq!(0, first_probe.blocked.load_seq_cst());
+        assert_eq!(0, latest_probe.blocked.load_seq_cst());
     }
 
     #[test]
@@ -235,7 +235,7 @@ mod tests {
         drop(receiver);
         assert!(state.lock().unwrap().waker.is_none());
         drop(waker);
-        assert_eq!(0, probe.blocked.load(Ordering::SeqCst));
+        assert_eq!(0, probe.blocked.load_seq_cst());
     }
 
     #[test]
@@ -250,7 +250,7 @@ mod tests {
         assert!(poisoner.join().is_err());
 
         let mut receiver = Box::pin(receiver);
-        let waker = Waker::from(Arc::new(WakeCounter(AtomicUsize::new(0))));
+        let waker = Waker::from(Arc::new(WakeCounter(Atomic::<usize>::new(0))));
         let mut context = Context::from_waker(&waker);
         assert!(matches!(receiver.as_mut().poll(&mut context), Poll::Ready(19)));
     }

@@ -9,11 +9,11 @@
 
 use std::io::Error;
 use std::sync::Arc;
+use qubit_atomic::Atomic;
+use qubit_atomic::RmwOrder;
 #[cfg(test)]
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_operation::AsyncCleanup;
 use qubit_operation::CleanupContext;
@@ -39,7 +39,7 @@ pub(super) struct ManagedTempCleanup {
     /// Resource ID recorded for cleanup failure diagnostics.
     pub(super) resource_id: Arc<super::resource_identity::ResourceIdentity>,
     /// Number of cleanup attempts made through this policy.
-    pub(super) attempts: AtomicUsize,
+    pub(super) attempts: Atomic<usize>,
 }
 
 /// Process-owned bounded executor kept alive independently of MIME services.
@@ -78,7 +78,7 @@ impl AsyncCleanup<StagedMimeInput> for ManagedTempCleanup {
     /// Panics if a rejected worker dispatch has already transferred resource
     /// ownership, violating the worker contract.
     fn cleanup(self: Arc<Self>, resource: StagedMimeInput, _context: CleanupContext) -> CleanupFuture<StagedMimeInput> {
-        let retry = self.attempts.fetch_add(1, Ordering::AcqRel) > 0;
+        let retry = self.attempts.rmw(RmwOrder::AcqRel).fetch_add(1) > 0;
         let identity = Arc::clone(&self.resource_id);
         Box::pin(async move {
             let id = identity.wait().await;
@@ -233,10 +233,8 @@ mod tests {
     use std::pin;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicU64;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
+    use qubit_atomic::RmwOrder;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -307,7 +305,7 @@ mod tests {
     }
 
     struct QueueThenStopPort {
-        stopped: AtomicBool,
+        stopped: Atomic<bool>,
         queued: Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
     }
 
@@ -338,7 +336,7 @@ mod tests {
             &self,
             job: Box<dyn FnOnce() + Send + 'static>,
         ) -> Result<(), Box<dyn FnOnce() + Send + 'static>> {
-            if self.stopped.load(Ordering::Acquire) {
+            if self.stopped.load() {
                 Err(job)
             } else {
                 *self.queued.lock().unwrap() = Some(job);
@@ -347,7 +345,7 @@ mod tests {
         }
 
         fn shutdown(&self) -> Result<(), MimeError> {
-            self.stopped.store(true, Ordering::Release);
+            self.stopped.store(true);
             Ok(())
         }
     }
@@ -369,7 +367,7 @@ mod tests {
                     owner: Mutex::new(StagedTempOwner::File { owner }),
                     permits: Mutex::new(Vec::new()),
                     worker,
-                    staged_bytes: AtomicU64::new(0),
+                    staged_bytes: Atomic::<u64>::new(0),
                     cleanup_id: Arc::new(ResourceIdentity::default()),
                 },
             )
@@ -381,7 +379,7 @@ mod tests {
         };
 
         let dropped_port = Arc::new(QueueThenStopPort {
-            stopped: AtomicBool::new(false),
+            stopped: Atomic::<bool>::new(false),
             queued: Mutex::new(None),
         });
         let owner = LocalFileSystem::host().unwrap().create_temp_file().unwrap();
@@ -392,7 +390,7 @@ mod tests {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(vec![permit]),
             worker: MimeExecutionWorker::new(dropped_port.clone()),
-            staged_bytes: AtomicU64::new(5),
+            staged_bytes: Atomic::<u64>::new(5),
             cleanup_id: Arc::new(ResourceIdentity::published(registered.id())),
         };
 
@@ -439,7 +437,7 @@ mod tests {
                     owner: Mutex::new(StagedTempOwner::File { owner }),
                     permits: Mutex::new(Vec::new()),
                     worker,
-                    staged_bytes: AtomicU64::new(0),
+                    staged_bytes: Atomic::<u64>::new(0),
                     cleanup_id: Arc::new(ResourceIdentity::default()),
                 },
             )
@@ -457,12 +455,12 @@ mod tests {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(Vec::new()),
             worker: MimeExecutionWorker::new(Arc::new(RejectingPort)),
-            staged_bytes: AtomicU64::new(0),
+            staged_bytes: Atomic::<u64>::new(0),
             cleanup_id: Arc::clone(&identity),
         };
         let cleanup = Arc::new(ManagedTempCleanup {
             resource_id: Arc::clone(&identity),
-            attempts: AtomicUsize::new(0),
+            attempts: Atomic::<usize>::new(0),
         });
         let mut future = pin::pin!(cleanup.cleanup(resource, CleanupContext::new(ContextOptions::default()).unwrap()));
         let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
@@ -494,7 +492,7 @@ mod tests {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(Vec::new()),
             worker,
-            staged_bytes: AtomicU64::new(0),
+            staged_bytes: Atomic::<u64>::new(0),
             cleanup_id: Arc::new(ResourceIdentity::default()),
         };
         let mut operation = block_on(group.try_submit_async(Default::default(), move |scope| async move {
@@ -519,12 +517,12 @@ mod tests {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(Vec::new()),
             worker: rejecting_worker,
-            staged_bytes: AtomicU64::new(0),
+            staged_bytes: Atomic::<u64>::new(0),
             cleanup_id: Arc::clone(&cleanup_id),
         };
         let cleanup = Arc::new(ManagedTempCleanup {
             resource_id: cleanup_id,
-            attempts: AtomicUsize::new(0),
+            attempts: Atomic::<usize>::new(0),
         });
         let outcome = block_on(cleanup.cleanup(
             rejected_resource,
@@ -567,7 +565,7 @@ mod tests {
                 owner: Mutex::new(StagedTempOwner::File { owner }),
                 permits: Mutex::new(Vec::new()),
                 worker: MimeExecutionWorker::new(fixture_port),
-                staged_bytes: AtomicU64::new(0),
+                staged_bytes: Atomic::<u64>::new(0),
                 cleanup_id: Arc::new(ResourceIdentity::default()),
             };
             commit_staged(scope.reserve_resource().unwrap(), resource)
@@ -586,7 +584,7 @@ mod tests {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(vec![permit]),
             worker: MimeExecutionWorker::new(port.clone()),
-            staged_bytes: AtomicU64::new(0),
+            staged_bytes: Atomic::<u64>::new(0),
             cleanup_id: Arc::new(ResourceIdentity::published(registered.id())),
         };
         assert!(
@@ -605,7 +603,7 @@ mod tests {
         );
         let cleanup = Arc::new(ManagedTempCleanup {
             resource_id: Arc::clone(&resource.cleanup_id),
-            attempts: AtomicUsize::new(0),
+            attempts: Atomic::<usize>::new(0),
         });
 
         assert_eq!(7, budget.used_bytes());
@@ -644,7 +642,7 @@ mod tests {
                     owner: Mutex::new(StagedTempOwner::File { owner }),
                     permits: Mutex::new(Vec::new()),
                     worker: registered_worker,
-                    staged_bytes: AtomicU64::new(0),
+                    staged_bytes: Atomic::<u64>::new(0),
                     cleanup_id: registered_id,
                 },
             )
@@ -667,7 +665,7 @@ mod tests {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(vec![permit]),
             worker,
-            staged_bytes: AtomicU64::new(0),
+            staged_bytes: Atomic::<u64>::new(0),
             cleanup_id: Arc::new(ResourceIdentity::published(registered.id())),
         };
         assert!(
@@ -679,7 +677,7 @@ mod tests {
         );
         let cleanup = Arc::new(ManagedTempCleanup {
             resource_id: Arc::clone(&resource.cleanup_id),
-            attempts: AtomicUsize::new(0),
+            attempts: Atomic::<usize>::new(0),
         });
 
         match block_on(Arc::clone(&cleanup).cleanup(resource, CleanupContext::new(ContextOptions::default()).unwrap()))
@@ -739,7 +737,7 @@ mod tests {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(vec![permit]),
             worker,
-            staged_bytes: AtomicU64::new(7),
+            staged_bytes: Atomic::<u64>::new(7),
             cleanup_id: Arc::new(ResourceIdentity::default()),
         };
         let mut operation = block_on(group.try_submit_async(Default::default(), move |scope| async move {
@@ -812,13 +810,13 @@ mod tests {
                 .is_ok()
         );
         started.wait();
-        let completed = Arc::new(AtomicUsize::new(0));
+        let completed = Arc::new(Atomic::<usize>::new(0));
         for _ in 0..16 {
             let completed = Arc::clone(&completed);
             assert!(
                 recovery_port
                     .try_dispatch(Box::new(move || {
-                        completed.fetch_add(1, Ordering::Release);
+                        completed.rmw(RmwOrder::Release).fetch_add(1);
                     }))
                     .is_ok()
             );
@@ -855,13 +853,13 @@ mod tests {
         let path = owner.path().to_path_buf();
         let cleanup = Arc::new(ManagedTempCleanup {
             resource_id: Arc::clone(&cleanup_id),
-            attempts: AtomicUsize::new(1),
+            attempts: Atomic::<usize>::new(1),
         });
         let resource = StagedMimeInput {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(vec![permit]),
             worker: MimeExecutionWorker::new(service_port),
-            staged_bytes: AtomicU64::new(5),
+            staged_bytes: Atomic::<u64>::new(5),
             cleanup_id,
         };
 
@@ -879,12 +877,12 @@ mod tests {
         };
         release.wait();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while completed.load(Ordering::Acquire) != 16 && std::time::Instant::now() < deadline {
+        while completed.load() != 16 && std::time::Instant::now() < deadline {
             thread::yield_now();
         }
         assert_eq!(
             16,
-            completed.load(Ordering::Acquire),
+            completed.load(),
             "queued work must drain before retry"
         );
 

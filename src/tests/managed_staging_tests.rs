@@ -12,10 +12,9 @@ use std::future::Future;
 use std::io::Write;
 use std::pin::Pin;
 use std::sync::Arc;
+use qubit_atomic::Atomic;
 use std::sync::Barrier;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::RmwOrder;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -141,7 +140,7 @@ fn wait_for_publication_and_pending_cleanup(
 #[derive(Debug)]
 struct RejectCleanupAfterFirstDispatch {
     inner: Arc<FixedMimeExecutionPort>,
-    dispatches: AtomicUsize,
+    dispatches: Atomic<usize>,
 }
 
 impl MimeExecutionPort for RejectCleanupAfterFirstDispatch {
@@ -150,7 +149,7 @@ impl MimeExecutionPort for RejectCleanupAfterFirstDispatch {
     }
 
     fn try_dispatch(&self, job: Box<dyn FnOnce() + Send + 'static>) -> Result<(), Box<dyn FnOnce() + Send + 'static>> {
-        if self.dispatches.fetch_add(1, Ordering::AcqRel) == 0 {
+        if self.dispatches.rmw(RmwOrder::AcqRel).fetch_add(1) == 0 {
             self.inner.try_dispatch(job)
         } else {
             Err(job)
@@ -187,9 +186,9 @@ fn test_managed_staging_checked_sentinel_arithmetic() {
 struct BytesAsyncFs {
     properties: ProviderProperties,
     content: Vec<u8>,
-    opens: Arc<AtomicUsize>,
-    reads: Arc<AtomicUsize>,
-    pending_read: Option<Arc<AtomicBool>>,
+    opens: Arc<Atomic<usize>>,
+    reads: Arc<Atomic<usize>>,
+    pending_read: Option<Arc<Atomic<bool>>>,
     first_read_fault: Option<ReadFault>,
 }
 
@@ -201,7 +200,7 @@ enum ReadFault {
 
 impl BytesAsyncFs {
     /// Builds a provider that returns the supplied bytes in short chunks.
-    fn filesystem(content: &[u8]) -> (Arc<AsyncFileSystem>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    fn filesystem(content: &[u8]) -> (Arc<AsyncFileSystem>, Arc<Atomic<usize>>, Arc<Atomic<usize>>) {
         Self::filesystem_with_options(content, None, None)
     }
 
@@ -209,8 +208,8 @@ impl BytesAsyncFs {
     /// read.
     fn filesystem_with_pending(
         content: &[u8],
-        pending_read: Option<Arc<AtomicBool>>,
-    ) -> (Arc<AsyncFileSystem>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        pending_read: Option<Arc<Atomic<bool>>>,
+    ) -> (Arc<AsyncFileSystem>, Arc<Atomic<usize>>, Arc<Atomic<usize>>) {
         Self::filesystem_with_options(content, pending_read, None)
     }
 
@@ -218,15 +217,15 @@ impl BytesAsyncFs {
     fn filesystem_with_fault(
         content: &[u8],
         fault: ReadFault,
-    ) -> (Arc<AsyncFileSystem>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    ) -> (Arc<AsyncFileSystem>, Arc<Atomic<usize>>, Arc<Atomic<usize>>) {
         Self::filesystem_with_options(content, None, Some(fault))
     }
 
     fn filesystem_with_options(
         content: &[u8],
-        pending_read: Option<Arc<AtomicBool>>,
+        pending_read: Option<Arc<Atomic<bool>>>,
         first_read_fault: Option<ReadFault>,
-    ) -> (Arc<AsyncFileSystem>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    ) -> (Arc<AsyncFileSystem>, Arc<Atomic<usize>>, Arc<Atomic<usize>>) {
         let properties = ProviderProperties::new(
             FileSystemInfo::new(
                 FileSystemId::new("managed-staging-test").unwrap(),
@@ -242,8 +241,8 @@ impl BytesAsyncFs {
             SymlinkPolicy::Reject,
         )
         .unwrap();
-        let opens = Arc::new(AtomicUsize::new(0));
-        let reads = Arc::new(AtomicUsize::new(0));
+        let opens = Arc::new(Atomic::<usize>::new(0));
+        let reads = Arc::new(Atomic::<usize>::new(0));
         let fs = AsyncFileSystem::from_spi(Self {
             properties,
             content: content.to_vec(),
@@ -265,7 +264,7 @@ impl AsyncFileSystemSpi for BytesAsyncFs {
         Box::pin(async { panic!("staging must not stat provider input") })
     }
     fn open_reader<'a>(&'a self, request: OpenReaderRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncReader>> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.rmw(RmwOrder::SeqCst).fetch_add(1);
         let info = OpenedFileInfo::new(
             FileSystemId::new("managed-staging-test").unwrap(),
             request.path().clone(),
@@ -294,7 +293,7 @@ impl AsyncFileSystemSpi for BytesAsyncFs {
         &'a self,
         request: OpenReaderRequest<'a>,
     ) -> SpiFuture<'a, FsResult<OpenedAsyncRandomAccessReader>> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.rmw(RmwOrder::SeqCst).fetch_add(1);
         let bytes = self.content.clone();
         let reads = Arc::clone(&self.reads);
         let first_read_fault = self.first_read_fault;
@@ -318,7 +317,7 @@ impl AsyncFileSystemSpi for BytesAsyncFs {
 
 /// Reader that stays pending and records when the provider polls it.
 struct PendingAsyncInput {
-    polled: Arc<AtomicBool>,
+    polled: Arc<Atomic<bool>>,
 }
 impl AsyncInput for PendingAsyncInput {
     type Item = u8;
@@ -329,7 +328,7 @@ impl AsyncInput for PendingAsyncInput {
         _index: usize,
         _count: usize,
     ) -> Poll<std::io::Result<usize>> {
-        self.polled.store(true, Ordering::SeqCst);
+        self.polled.store_seq_cst(true);
         Poll::Pending
     }
 }
@@ -338,7 +337,7 @@ impl AsyncInput for PendingAsyncInput {
 struct ShortAsyncInput {
     bytes: Vec<u8>,
     at: usize,
-    reads: Arc<AtomicUsize>,
+    reads: Arc<Atomic<usize>>,
     first_read_fault: Option<ReadFault>,
 }
 impl AsyncInput for ShortAsyncInput {
@@ -361,14 +360,14 @@ impl AsyncInput for ShortAsyncInput {
         let read = count.min(available).min(2);
         output[index..index + read].copy_from_slice(&self.bytes[self.at..self.at + read]);
         self.at += read;
-        self.reads.fetch_add(read, Ordering::SeqCst);
+        self.reads.rmw(RmwOrder::SeqCst).fetch_add(read);
         Poll::Ready(Ok(read))
     }
 }
 
 struct BytesRandomAccessSession {
     bytes: Vec<u8>,
-    reads: Arc<AtomicUsize>,
+    reads: Arc<Atomic<usize>>,
     first_read_fault: Option<ReadFault>,
 }
 
@@ -390,7 +389,7 @@ impl AsyncRandomAccessReadSession for BytesRandomAccessSession {
             let offset = usize::try_from(offset).unwrap_or(usize::MAX);
             let count = output.len().min(this.bytes.len().saturating_sub(offset));
             output[..count].copy_from_slice(&this.bytes[offset..offset + count]);
-            this.reads.fetch_add(count, Ordering::SeqCst);
+            this.reads.rmw(RmwOrder::SeqCst).fetch_add(count);
             Ok(count)
         })
     }
@@ -442,8 +441,8 @@ fn test_managed_staging_provider_limit_boundaries_and_short_reads() {
         }
         let report = block_on(handle.wait_settlement());
         assert!(report.all_released());
-        assert_eq!(1, opens.load(Ordering::SeqCst), "provider object opens exactly once");
-        assert_eq!(actual_read, reads.load(Ordering::SeqCst));
+        assert_eq!(1, opens.load_seq_cst(), "provider object opens exactly once");
+        assert_eq!(actual_read, reads.load_seq_cst());
         assert_eq!(16_u64 - actual_read as u64, read_tree.remaining());
     }
     let shutdown = services.shutdown();
@@ -478,7 +477,7 @@ fn test_managed_staging_provider_read_tree_budget_stops_before_sentinel_overrun(
         block_on(handle.wait_outcome()).unwrap(),
         qubit_operation::OperationOutcome::Failed(_)
     ));
-    assert_eq!(3, reads.load(Ordering::SeqCst));
+    assert_eq!(3, reads.load_seq_cst());
     assert_eq!(0, read_tree.remaining());
     assert!(block_on(handle.wait_settlement()).all_released());
     let shutdown = services.shutdown();
@@ -519,7 +518,7 @@ fn test_managed_staging_provider_budget_failure_cleans_partial_owner() {
         block_on(handle.wait_outcome()).unwrap(),
         qubit_operation::OperationOutcome::Failed(_)
     ));
-    assert_eq!(1, opens.load(Ordering::SeqCst));
+    assert_eq!(1, opens.load_seq_cst());
     assert_eq!(0, read_tree.remaining(), "staging read bytes count cumulatively");
     let report = block_on(handle.wait_settlement());
     assert!(report.all_released(), "partial staged owner must be cleaned");
@@ -570,8 +569,8 @@ fn test_managed_staging_provider_read_faults_roll_back_and_clean_resources() {
             }
             _ => panic!("provider read fault must be reported as I/O failure"),
         }
-        assert_eq!(1, opens.load(Ordering::SeqCst));
-        assert_eq!(0, reads.load(Ordering::SeqCst));
+        assert_eq!(1, opens.load_seq_cst());
+        assert_eq!(0, reads.load_seq_cst());
         assert_eq!(0, read_tree.consumed(), "failed reads transfer no bytes");
         assert_eq!(8, read_tree.remaining(), "failed reads release their reservation");
         assert!(block_on(handle.wait_settlement()).all_released());
@@ -616,10 +615,10 @@ fn test_managed_staging_provider_work_buffer_budget_failure_cleans_empty_owner()
             ..
         })
     ));
-    assert_eq!(1, opens.load(Ordering::SeqCst));
+    assert_eq!(1, opens.load_seq_cst());
     assert_eq!(
         0,
-        reads.load(Ordering::SeqCst),
+        reads.load_seq_cst(),
         "the provider is not read without its work buffer"
     );
     assert_eq!(8, read_tree.remaining());
@@ -699,8 +698,8 @@ fn test_metered_random_access_reads_share_budget_and_reject_sequential_offsets()
         block_on(session.read_at(0, &mut output)),
         Err(MimeError::BudgetExceeded { kind: "read", .. })
     ));
-    assert_eq!(5, reads.load(Ordering::SeqCst));
-    assert_eq!(1, opens.load(Ordering::SeqCst));
+    assert_eq!(5, reads.load_seq_cst());
+    assert_eq!(1, opens.load_seq_cst());
 
     let (failing_filesystem, failing_opens, failing_reads) =
         BytesAsyncFs::filesystem_with_fault(b"012345", ReadFault::Error);
@@ -725,8 +724,8 @@ fn test_metered_random_access_reads_share_budget_and_reject_sequential_offsets()
         "failed random reads keep private bytes out of output"
     );
     assert_eq!(4, failing_tree.remaining(), "failed random reads release the permit");
-    assert_eq!(1, failing_opens.load(Ordering::SeqCst));
-    assert_eq!(0, failing_reads.load(Ordering::SeqCst));
+    assert_eq!(1, failing_opens.load_seq_cst());
+    assert_eq!(0, failing_reads.load_seq_cst());
 
     let sequential_tree = services.new_read_tree(4);
     let mut sequential = block_on(MeteredReadSession::open_sequential(
@@ -772,16 +771,16 @@ fn test_metered_random_access_stop_after_first_read_blocks_next_provider_call() 
     .unwrap();
     let mut output = [0; 4];
     let delivered = block_on(session.read_at(0, &mut output)).unwrap();
-    let calls_after_first_read = reads.load(Ordering::SeqCst);
+    let calls_after_first_read = reads.load_seq_cst();
     assert!(calls_after_first_read > 0);
     assert!(context.request_stop(qubit_operation::StopReason::UserCancelled));
     assert!(block_on(session.read_at(1, &mut output)).is_err());
     assert_eq!(
         calls_after_first_read,
-        reads.load(Ordering::SeqCst),
+        reads.load_seq_cst(),
         "stopped session must not call the provider again"
     );
-    assert_eq!(1, opens.load(Ordering::SeqCst));
+    assert_eq!(1, opens.load_seq_cst());
     assert_eq!(
         delivered as u64,
         tree.consumed(),
@@ -815,16 +814,16 @@ fn test_metered_sequential_stop_after_first_read_blocks_next_provider_call() {
     .unwrap();
     let mut output = [0; 4];
     let delivered = block_on(session.read(&mut output)).unwrap();
-    let calls_after_first_read = reads.load(Ordering::SeqCst);
+    let calls_after_first_read = reads.load_seq_cst();
     assert!(calls_after_first_read > 0);
     assert!(context.request_stop(qubit_operation::StopReason::UserCancelled));
     assert!(block_on(session.read(&mut output)).is_err());
     assert_eq!(
         calls_after_first_read,
-        reads.load(Ordering::SeqCst),
+        reads.load_seq_cst(),
         "stopped session must not call the provider again"
     );
-    assert_eq!(1, opens.load(Ordering::SeqCst));
+    assert_eq!(1, opens.load_seq_cst());
     assert_eq!(
         delivered as u64,
         tree.consumed(),
@@ -837,18 +836,18 @@ fn test_metered_sequential_stop_after_first_read_blocks_next_provider_call() {
 
 struct ControlledReadClock {
     domain: qubit_operation::ClockDomainId,
-    ticks: std::sync::atomic::AtomicU64,
+    ticks: qubit_atomic::Atomic<u64>,
     expire_after_calls: Option<usize>,
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
 }
 
 impl qubit_operation::ClockSource for ControlledReadClock {
     fn now(&self) -> qubit_operation::MonotonicTime {
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.rmw(RmwOrder::SeqCst).fetch_add(1);
         let ticks = if self.expire_after_calls.is_some_and(|limit| call >= limit) {
             5
         } else {
-            self.ticks.load(Ordering::SeqCst)
+            self.ticks.load_seq_cst()
         };
         qubit_operation::MonotonicTime::new(self.domain, ticks)
     }
@@ -895,9 +894,9 @@ fn test_metered_final_stop_check_prevents_io_after_expiry_during_preparation() {
         let domain = qubit_operation::ClockDomainId::new_unique();
         let clock = Arc::new(ControlledReadClock {
             domain,
-            ticks: std::sync::atomic::AtomicU64::new(0),
+            ticks: qubit_atomic::Atomic::<u64>::new(0),
             expire_after_calls: Some(3),
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
         });
         let context = deadline_context(clock);
         let mut session = if random_access {
@@ -932,10 +931,10 @@ fn test_metered_final_stop_check_prevents_io_after_expiry_during_preparation() {
             result.is_err(),
             "expired operation must be rejected before Provider I/O"
         );
-        assert_eq!(1, opens.load(Ordering::SeqCst));
+        assert_eq!(1, opens.load_seq_cst());
         assert_eq!(
             0,
-            reads.load(Ordering::SeqCst),
+            reads.load_seq_cst(),
             "deadline reached during preparation must block the Provider call"
         );
         assert_eq!(8, tree.remaining(), "the unstarted read reservation is returned");
@@ -962,9 +961,9 @@ fn test_metered_open_rejects_stopped_and_expired_context_before_provider_io() {
                 let domain = qubit_operation::ClockDomainId::new_unique();
                 deadline_context(Arc::new(ControlledReadClock {
                     domain,
-                    ticks: std::sync::atomic::AtomicU64::new(5),
+                    ticks: qubit_atomic::Atomic::<u64>::new(5),
                     expire_after_calls: None,
-                    calls: AtomicUsize::new(0),
+                    calls: Atomic::<usize>::new(0),
                 }))
             } else {
                 let context = qubit_operation::OperationContext::new(Default::default()).unwrap();
@@ -995,7 +994,7 @@ fn test_metered_open_rejects_stopped_and_expired_context_before_provider_io() {
             assert!(result.is_err());
             assert_eq!(
                 0,
-                opens.load(Ordering::SeqCst),
+                opens.load_seq_cst(),
                 "stopped/expired open must not call Provider"
             );
             let shutdown = services.shutdown();
@@ -1012,7 +1011,7 @@ fn test_managed_staging_cancel_during_provider_read_retains_cleanup_owner() {
     let port = Arc::new(FixedMimeExecutionPort::new(1, 4));
     let services = MimeExecutionServices::new(manager, group.clone(), port.clone(), 16).unwrap();
     services.prepare().unwrap();
-    let read_polled = Arc::new(AtomicBool::new(false));
+    let read_polled = Arc::new(Atomic::<bool>::new(false));
     let (filesystem, _, _) = BytesAsyncFs::filesystem_with_pending(b"unused", Some(Arc::clone(&read_polled)));
     let input = OwnedMimeInput::Provider {
         file_system: filesystem,
@@ -1032,7 +1031,7 @@ fn test_managed_staging_cancel_during_provider_read_retains_cleanup_owner() {
                 Poll::Ready(_) => panic!("provider read should remain pending"),
                 Poll::Pending => {}
             }
-            if read_polled.load(Ordering::SeqCst) {
+            if read_polled.load_seq_cst() {
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -1067,14 +1066,14 @@ fn test_managed_staging_cancel_during_provider_read_retains_cleanup_owner() {
 #[test]
 fn test_managed_staging_cancel_before_create() {
     let worker = FixedMimeExecutionPort::new(1, 1);
-    let called = Arc::new(AtomicBool::new(false));
+    let called = Arc::new(Atomic::<bool>::new(false));
     let flag = Arc::clone(&called);
-    let job: Box<dyn FnOnce() + Send> = Box::new(move || flag.store(true, Ordering::SeqCst));
+    let job: Box<dyn FnOnce() + Send> = Box::new(move || flag.store_seq_cst(true));
     let returned = worker
         .try_dispatch(job)
         .expect_err("unprepared worker rejects without running");
     drop(returned);
-    assert!(!called.load(Ordering::SeqCst));
+    assert!(!called.load_seq_cst());
 }
 
 #[test]
@@ -1588,7 +1587,7 @@ fn test_managed_staging_creation_recovery_is_settled_and_retryable() {
     services.prepare().unwrap();
     let worker = MimeExecutionWorker::new(Arc::new(RejectCleanupAfterFirstDispatch {
         inner: Arc::clone(&port),
-        dispatches: AtomicUsize::new(0),
+        dispatches: Atomic::<usize>::new(0),
     }));
     let limits = ManagedStagingLimits {
         max_bytes: 128,

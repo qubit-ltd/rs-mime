@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
+use qubit_atomic::RmwOrder;
 
 #[cfg(test)]
 use qubit_local_files::LocalTempFile;
@@ -35,7 +35,7 @@ pub(crate) struct StagedMimeInput {
     /// Worker that performs writes and cleanup.
     pub(super) worker: MimeExecutionWorker,
     /// Total bytes successfully written into this resource.
-    pub(super) staged_bytes: AtomicU64,
+    pub(super) staged_bytes: Atomic<u64>,
     /// Resource identity shared with its cleanup adapter.
     pub(super) cleanup_id: Arc<ResourceIdentity>,
 }
@@ -61,7 +61,7 @@ impl StagedMimeInput {
             owner: Mutex::new(StagedTempOwner::File { owner }),
             permits: Mutex::new(vec![permit]),
             worker,
-            staged_bytes: AtomicU64::new(0),
+            staged_bytes: Atomic::new(0),
             cleanup_id: Arc::new(ResourceIdentity::default()),
         }
     }
@@ -81,7 +81,7 @@ impl StagedMimeInput {
             owner: Mutex::new(StagedTempOwner::Recovery { owner }),
             permits: Mutex::new(Vec::new()),
             worker,
-            staged_bytes: AtomicU64::new(0),
+            staged_bytes: Atomic::new(0),
             cleanup_id: Arc::new(ResourceIdentity::default()),
         }
     }
@@ -103,7 +103,7 @@ impl StagedMimeInput {
     #[must_use]
     #[inline]
     pub(crate) fn staged_bytes(&self) -> u64 {
-        self.staged_bytes.load(Ordering::Acquire)
+        self.staged_bytes.load()
     }
 
     /// Writes bytes and retains their staging permit for the resource lifetime.
@@ -124,7 +124,9 @@ impl StagedMimeInput {
         use std::io::Write;
         let mut owner = self.owner.lock().unwrap_or_else(|p| p.into_inner());
         owner.as_file_mut()?.write_all(bytes).map_err(MimeError::Io)?;
-        self.staged_bytes.fetch_add(bytes.len() as u64, Ordering::Release);
+        self.staged_bytes
+            .rmw(RmwOrder::Release)
+            .fetch_add(bytes.len() as u64);
         Ok(())
     }
 }

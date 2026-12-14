@@ -540,7 +540,7 @@ async fn create_empty_staged_with_inner(
                         owner: Mutex::new(StagedTempOwner::File { owner: temp }),
                         permits: Mutex::new(Vec::new()),
                         worker: worker.clone(),
-                        staged_bytes: std::sync::atomic::AtomicU64::new(0),
+                        staged_bytes: qubit_atomic::Atomic::<u64>::new(0),
                         cleanup_id: Arc::new(ResourceIdentity::default()),
                     };
                     #[cfg(test)]
@@ -689,7 +689,7 @@ pub(crate) fn commit_staged(
     let cleanup_id = Arc::clone(&staged.cleanup_id);
     let policy = Arc::new(ManagedTempCleanup {
         resource_id: Arc::clone(&cleanup_id),
-        attempts: std::sync::atomic::AtomicUsize::new(0),
+        attempts: qubit_atomic::Atomic::<usize>::new(0),
     });
     match reservation.commit_with(staged, Arc::clone(&policy)) {
         Ok(resource) => {
@@ -713,7 +713,7 @@ fn retain_creation_recovery(reservation: ResourceReservation, staged: StagedMime
     let identity = Arc::clone(&staged.cleanup_id);
     let cleanup = Arc::new(ManagedTempCleanup {
         resource_id: Arc::clone(&identity),
-        attempts: std::sync::atomic::AtomicUsize::new(0),
+        attempts: qubit_atomic::Atomic::<usize>::new(0),
     });
     let id = reservation.retain_with_for_cleanup(staged, cleanup);
     identity.publish(id);
@@ -795,7 +795,7 @@ mod lifecycle_tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicU64;
+    use qubit_atomic::Atomic;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -878,12 +878,12 @@ mod lifecycle_tests {
 
     struct TestClock {
         domain: ClockDomainId,
-        ticks: AtomicU64,
+        ticks: Atomic<u64>,
     }
 
     impl ClockSource for TestClock {
         fn now(&self) -> MonotonicTime {
-            MonotonicTime::new(self.domain, self.ticks.load(std::sync::atomic::Ordering::SeqCst))
+            MonotonicTime::new(self.domain, self.ticks.load_seq_cst())
         }
 
         fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
@@ -915,7 +915,7 @@ mod lifecycle_tests {
         services.prepare().unwrap();
         let clock = Arc::new(TestClock {
             domain: ClockDomainId::new_unique(),
-            ticks: AtomicU64::new(0),
+            ticks: Atomic::<u64>::new(0),
         });
         (port, queued_rx, services, group, clock)
     }
@@ -978,13 +978,13 @@ mod lifecycle_tests {
             budget: services.staging_budget(),
             worker: MimeExecutionWorker::new(port.clone()),
         };
-        let created = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let created = Arc::new(qubit_atomic::Atomic::<bool>::new(false));
         let created_in_job = Arc::clone(&created);
         let mut operation = block_on(
             group.try_submit_async(deadline_options(&clock), move |scope| async move {
                 let reservation = scope.reserve_resource().unwrap();
                 let result = create_empty_staged_with(&scope, reservation, &limits, move || {
-                    created_in_job.store(true, std::sync::atomic::Ordering::SeqCst);
+                    created_in_job.store_seq_cst(true);
                     LocalFileSystem::host().unwrap().create_temp_file().map_err(Box::new)
                 })
                 .await;
@@ -994,7 +994,7 @@ mod lifecycle_tests {
         .unwrap();
 
         queued.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
-        clock.ticks.store(5, std::sync::atomic::Ordering::SeqCst);
+        clock.ticks.store_seq_cst(5);
         port.run_next();
         let result = match block_on(operation.wait_outcome()).unwrap() {
             OperationOutcome::Succeeded(result) => result,
@@ -1002,7 +1002,7 @@ mod lifecycle_tests {
         };
         assert_timeout(&result);
         assert!(
-            !created.load(std::sync::atomic::Ordering::SeqCst),
+            !created.load_seq_cst(),
             "expired queued job must not create a file"
         );
         assert!(block_on(operation.wait_settlement()).all_released());
@@ -1021,12 +1021,12 @@ mod lifecycle_tests {
             budget: services.staging_budget(),
             worker: MimeExecutionWorker::new(port.clone()),
         };
-        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let called = Arc::new(qubit_atomic::Atomic::<bool>::new(false));
         let called_in_job = Arc::clone(&called);
         let mut operation = block_on(group.try_submit_async(Default::default(), move |scope| async move {
             let reservation = scope.reserve_resource().unwrap();
             let result = create_empty_staged_with(&scope, reservation, &limits, move || {
-                called_in_job.store(true, std::sync::atomic::Ordering::SeqCst);
+                called_in_job.store_seq_cst(true);
                 LocalFileSystem::host().unwrap().create_temp_file().map_err(Box::new)
             })
             .await;
@@ -1041,7 +1041,7 @@ mod lifecycle_tests {
             _ => panic!("test body should observe the staging error"),
         };
         assert!(matches!(result, Err(crate::MimeError::ExecutionServicesRequired)));
-        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!called.load_seq_cst());
         assert!(block_on(operation.wait_settlement()).all_released());
         assert_eq!(0, services.staging_budget().used_bytes());
     }
@@ -1123,7 +1123,7 @@ mod lifecycle_tests {
         queued.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
         port.run_next();
         queued.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
-        clock.ticks.store(5, std::sync::atomic::Ordering::SeqCst);
+        clock.ticks.store_seq_cst(5);
         port.run_next();
         let (write_result, observed, path) = match block_on(operation.wait_outcome()).unwrap() {
             OperationOutcome::Succeeded(result) => result,
