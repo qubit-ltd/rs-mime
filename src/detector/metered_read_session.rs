@@ -26,18 +26,9 @@ use crate::MimeResult;
 
 const MAX_READ_CHUNK: usize = 8 * 1024;
 const MAX_OWNED_BYTES: usize = 16 * 1024 * 1024;
+mod sequential_read_config;
 
-/// Limits and operation state for one sequential provider read session.
-pub(crate) struct SequentialReadConfig {
-    /// The operation state checked before each provider I/O operation.
-    pub(crate) operation_context: OperationContext,
-    /// The maximum bytes delivered by this session.
-    pub(crate) request_limit: u64,
-    /// The maximum bytes delivered by one read.
-    pub(crate) payload_limit: usize,
-    /// Optional logical prefix limit, independent of read budgets.
-    pub(crate) logical_window: Option<usize>,
-}
+pub(crate) use self::sequential_read_config::SequentialReadConfig;
 
 /// A provider object whose reads are charged to request and ancestor budgets.
 ///
