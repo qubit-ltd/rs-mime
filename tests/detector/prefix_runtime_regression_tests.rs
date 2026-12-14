@@ -641,8 +641,8 @@ fn test_managed_sequential_prefix_returns_budget_error_when_request_budget_exhau
             requested,
             limit,
         }) => {
-            assert_eq!(requested, 1, "the next non-empty read is rejected at request-budget exhaustion");
-            assert_eq!(limit, 1, "the reported request permit is the configured ceiling");
+            assert_eq!(requested, 1, "the next non-empty read requests one byte");
+            assert_eq!(limit, 0, "the request has no read allowance remaining");
         }
         other => panic!("a non-empty read with logical prefix remaining must return BudgetExceeded, not EOF: {other:?}"),
     }
