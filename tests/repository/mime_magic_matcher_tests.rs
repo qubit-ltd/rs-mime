@@ -222,6 +222,20 @@ fn test_accessors_and_numeric_endianness_matchers() {
     assert!(host32.matches(&ordered_host32_bytes(0x12345678)));
 }
 
+#[test]
+fn test_max_test_bytes_saturates_when_offset_plus_width_overflows() {
+    let matcher = MimeMagicMatcher::new(
+        MagicValueType::Byte,
+        usize::MAX,
+        usize::MAX,
+        vec![0xff],
+        None,
+        vec![],
+    )
+    .expect("maximum offset should be valid");
+    assert_eq!(usize::MAX, matcher.max_test_bytes());
+}
+
 fn ordered_host16_bytes(value: u16) -> [u8; 2] {
     if cfg!(target_endian = "little") {
         value.to_le_bytes()

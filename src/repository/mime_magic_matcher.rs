@@ -77,7 +77,7 @@ impl MimeMagicMatcher {
     /// - `offset_begin`: First byte offset where the value may match.
     /// - `offset_end`: Last byte offset where the value may match.
     /// - `value`: Expected value bytes. Numeric values must be stored
-    ///   big-endian.
+    ///   big-endian and must not be empty.
     /// - `mask`: Optional mask bytes with the same length as `value`.
     /// - `sub_matchers`: Nested matchers; at least one child must match after
     ///   the parent.
@@ -87,8 +87,8 @@ impl MimeMagicMatcher {
     ///
     /// # Errors
     /// Returns [`MimeError::InvalidMagicMatcher`](crate::MimeError::InvalidMagicMatcher)
-    /// when offsets are inverted, when numeric value widths are wrong, when
-    /// the mask length differs from the value length, or when the nested
+    /// when offsets are inverted, `value` is empty, numeric value widths are
+    /// wrong, the mask length differs from the value length, or the nested
     /// matcher depth exceeds 128 levels (counting this matcher as level one).
     pub fn new(
         value_type: MagicValueType,
@@ -188,6 +188,8 @@ impl MimeMagicMatcher {
     ///
     /// # Returns
     /// The highest tested offset plus value width, including sub-matchers.
+    /// Offset plus width uses saturating arithmetic, so an overflowing range
+    /// reports `usize::MAX`.
     #[must_use]
     pub fn max_test_bytes(&self) -> usize {
         let own_bytes = self.offset_end.saturating_add(self.value.len());
