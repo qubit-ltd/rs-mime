@@ -28,6 +28,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
+
 use qubit_command::Command;
 use qubit_command::CommandRunner;
 use qubit_io::std_io::ReadSeek;
@@ -93,7 +95,7 @@ pub struct FileCommandMimeDetector<'a> {
     #[cfg(test)]
     test_command_executor: Option<Arc<dyn AsyncMimeCommandExecutor>>,
     #[cfg(test)]
-    test_runner_invocations: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    test_runner_invocations: Option<Arc<Atomic<usize>>>,
 }
 
 impl std::fmt::Debug for FileCommandMimeDetector<'_> {
@@ -387,7 +389,7 @@ impl<'a> FileCommandMimeDetector<'a> {
     }
 
     #[cfg(test)]
-    fn with_test_runner_invocations(mut self, runner_invocations: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+    fn with_test_runner_invocations(mut self, runner_invocations: Arc<Atomic<usize>>) -> Self {
         self.test_runner_invocations = Some(runner_invocations);
         self
     }
@@ -783,12 +785,12 @@ mod file_operation_tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use qubit_fs::AsyncFileSystem;
     use qubit_fs::FsResult;
@@ -875,22 +877,22 @@ mod file_operation_tests {
     struct ProviderFs {
         properties: ProviderProperties,
         bytes: Vec<u8>,
-        reads: Arc<AtomicUsize>,
+        reads: Arc<Atomic<usize>>,
         stop_context: Option<Arc<std::sync::Mutex<Option<OperationContext>>>>,
         first_read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     }
 
     type ProviderStopContext = Arc<std::sync::Mutex<Option<OperationContext>>>;
-    type ProviderBuild = (Arc<AsyncFileSystem>, Arc<AtomicUsize>, Option<ProviderStopContext>);
+    type ProviderBuild = (Arc<AsyncFileSystem>, Arc<Atomic<usize>>, Option<ProviderStopContext>);
     type RecordedCommand = (std::path::PathBuf, Vec<OsString>, String);
 
     impl ProviderFs {
-        fn filesystem(bytes: &[u8]) -> (Arc<AsyncFileSystem>, Arc<AtomicUsize>) {
+        fn filesystem(bytes: &[u8]) -> (Arc<AsyncFileSystem>, Arc<Atomic<usize>>) {
             let (filesystem, reads, _) = Self::with_optional_stop(bytes, None, None);
             (filesystem, reads)
         }
 
-        fn stopping(bytes: &[u8]) -> (Arc<AsyncFileSystem>, Arc<AtomicUsize>, ProviderStopContext) {
+        fn stopping(bytes: &[u8]) -> (Arc<AsyncFileSystem>, Arc<Atomic<usize>>, ProviderStopContext) {
             let stop_context = Arc::new(std::sync::Mutex::new(None));
             let (filesystem, reads, stop_context) = Self::with_optional_stop(bytes, Some(stop_context), None);
             (filesystem, reads, stop_context.unwrap())
@@ -899,7 +901,7 @@ mod file_operation_tests {
         fn deadline_after_first_read(
             bytes: &[u8],
             hook: Arc<dyn Fn() + Send + Sync>,
-        ) -> (Arc<AsyncFileSystem>, Arc<AtomicUsize>) {
+        ) -> (Arc<AsyncFileSystem>, Arc<Atomic<usize>>) {
             let (filesystem, reads, _) = Self::with_optional_stop(bytes, None, Some(hook));
             (filesystem, reads)
         }
@@ -922,7 +924,7 @@ mod file_operation_tests {
                 SymlinkPolicy::Reject,
             )
             .unwrap();
-            let reads = Arc::new(AtomicUsize::new(0));
+            let reads = Arc::new(Atomic::<usize>::new(0));
             let filesystem = AsyncFileSystem::from_spi(Self {
                 properties,
                 bytes: bytes.to_vec(),
@@ -969,7 +971,7 @@ mod file_operation_tests {
     struct ProviderInput {
         bytes: Vec<u8>,
         offset: usize,
-        reads: Arc<AtomicUsize>,
+        reads: Arc<Atomic<usize>>,
         stop_context: Option<Arc<std::sync::Mutex<Option<OperationContext>>>>,
         first_read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     }
@@ -983,7 +985,7 @@ mod file_operation_tests {
             index: usize,
             count: usize,
         ) -> Poll<std::io::Result<usize>> {
-            let first_read = self.reads.fetch_add(1, Ordering::SeqCst) == 0;
+            let first_read = self.reads.seq_cst().fetch_add(1) == 0;
             let count = count.min(self.bytes.len().saturating_sub(self.offset));
             output[index..index + count].copy_from_slice(&self.bytes[self.offset..self.offset + count]);
             self.offset += count;
@@ -1014,7 +1016,7 @@ mod file_operation_tests {
 
     struct RecordingExecutor {
         output: std::sync::Mutex<Option<MimeResult<MimeCommandOutput>>>,
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
         observation: Arc<std::sync::Mutex<Option<RecordedCommand>>>,
         helper_ref: Option<Arc<std::sync::Mutex<Option<ResourceRef<StagedMimeInput>>>>>,
     }
@@ -1030,7 +1032,7 @@ mod file_operation_tests {
             request: ManagedMimeCommand,
             input: ResourceRef<StagedMimeInput>,
         ) -> MimeFuture<'a, MimeCommandOutput> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.seq_cst().fetch_add(1);
             let path = input.path().expect("staged path should be available");
             let bytes = std::fs::read(&path).expect("staged bytes should be readable");
             *self.observation.lock().unwrap() = Some((
@@ -1079,7 +1081,7 @@ mod file_operation_tests {
                 stdout_truncated: truncated,
                 stdout_complete: !truncated,
             }))),
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             observation: Arc::new(std::sync::Mutex::new(None)),
             helper_ref,
         })
@@ -1184,7 +1186,7 @@ mod file_operation_tests {
     #[test]
     fn test_file_operation_staging_stopped_before_create_dispatches_no_work() {
         #[derive(Debug)]
-        struct CountingPort(Arc<AtomicUsize>);
+        struct CountingPort(Arc<Atomic<usize>>);
         impl MimeExecutionPort for CountingPort {
             fn prepare(&self) -> Result<(), MimeError> {
                 Ok(())
@@ -1193,7 +1195,7 @@ mod file_operation_tests {
                 &self,
                 job: Box<dyn FnOnce() + Send + 'static>,
             ) -> Result<(), Box<dyn FnOnce() + Send + 'static>> {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 job();
                 Ok(())
             }
@@ -1204,7 +1206,7 @@ mod file_operation_tests {
 
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 2 }).unwrap();
-        let dispatches = Arc::new(AtomicUsize::new(0));
+        let dispatches = Arc::new(Atomic::<usize>::new(0));
         let port = Arc::new(CountingPort(Arc::clone(&dispatches)));
         let services = MimeExecutionServices::new(manager, group.clone(), port.clone(), 16).unwrap();
         services.prepare().unwrap();
@@ -1228,7 +1230,7 @@ mod file_operation_tests {
             block_on(handle.wait_outcome()).unwrap(),
             OperationOutcome::Stopped(_)
         ));
-        assert_eq!(dispatches.load(Ordering::SeqCst), 0);
+        assert_eq!(dispatches.load_seq_cst(), 0);
         assert_eq!(budget.used_bytes(), 0);
         assert!(block_on(handle.wait_settlement()).all_released());
         let shutdown = services.shutdown();
@@ -1240,11 +1242,11 @@ mod file_operation_tests {
     fn test_file_operation_staging_deadline_before_create_dispatches_no_work() {
         struct FakeClock {
             domain: qubit_operation::ClockDomainId,
-            ticks: Arc<std::sync::atomic::AtomicU64>,
+            ticks: Arc<Atomic<u64>>,
         }
         impl qubit_operation::ClockSource for FakeClock {
             fn now(&self) -> qubit_operation::MonotonicTime {
-                qubit_operation::MonotonicTime::new(self.domain, self.ticks.load(Ordering::Acquire))
+                qubit_operation::MonotonicTime::new(self.domain, self.ticks.load())
             }
             fn register_deadline(
                 &self,
@@ -1260,7 +1262,7 @@ mod file_operation_tests {
         }
 
         #[derive(Debug)]
-        struct CountingPort(Arc<AtomicUsize>);
+        struct CountingPort(Arc<Atomic<usize>>);
         impl MimeExecutionPort for CountingPort {
             fn prepare(&self) -> Result<(), MimeError> {
                 Ok(())
@@ -1269,7 +1271,7 @@ mod file_operation_tests {
                 &self,
                 job: Box<dyn FnOnce() + Send + 'static>,
             ) -> Result<(), Box<dyn FnOnce() + Send + 'static>> {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 job();
                 Ok(())
             }
@@ -1280,7 +1282,7 @@ mod file_operation_tests {
 
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 2 }).unwrap();
-        let dispatches = Arc::new(AtomicUsize::new(0));
+        let dispatches = Arc::new(Atomic::<usize>::new(0));
         let port = Arc::new(CountingPort(Arc::clone(&dispatches)));
         let services = MimeExecutionServices::new(manager, group.clone(), port.clone(), 16).unwrap();
         services.prepare().unwrap();
@@ -1290,7 +1292,7 @@ mod file_operation_tests {
             worker: MimeExecutionWorker::new(port),
         };
         let domain = qubit_operation::ClockDomainId::new_unique();
-        let ticks = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let ticks = Arc::new(Atomic::<u64>::new(0));
         let clock = Arc::new(FakeClock {
             domain,
             ticks: Arc::clone(&ticks),
@@ -1310,7 +1312,7 @@ mod file_operation_tests {
                     ..Default::default()
                 },
                 move |scope| async move {
-                    deadline_ticks.store(5, Ordering::Release);
+                    deadline_ticks.store(5);
                     stage_borrowed_bytes_in(&scope, b"input", InputExtent::Complete, limits)
                         .await
                         .map(|_| ())
@@ -1324,7 +1326,7 @@ mod file_operation_tests {
         );
         assert_eq!(
             0,
-            dispatches.load(Ordering::SeqCst),
+            dispatches.load_seq_cst(),
             "expired staging must not dispatch create or write work"
         );
         assert_eq!(0, services.staging_budget().used_bytes());
@@ -1338,11 +1340,11 @@ mod file_operation_tests {
     fn test_file_operation_staging_deadline_after_first_provider_read_blocks_next_read() {
         struct ReadDeadlineClock {
             domain: qubit_operation::ClockDomainId,
-            ticks: Arc<std::sync::atomic::AtomicU64>,
+            ticks: Arc<Atomic<u64>>,
         }
         impl qubit_operation::ClockSource for ReadDeadlineClock {
             fn now(&self) -> qubit_operation::MonotonicTime {
-                qubit_operation::MonotonicTime::new(self.domain, self.ticks.load(Ordering::Acquire))
+                qubit_operation::MonotonicTime::new(self.domain, self.ticks.load())
             }
             fn register_deadline(
                 &self,
@@ -1360,9 +1362,9 @@ mod file_operation_tests {
         let fake = executor(b"application/pdf", false, None);
         let harness = harness(Arc::clone(&fake));
         let domain = qubit_operation::ClockDomainId::new_unique();
-        let ticks = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let ticks = Arc::new(Atomic::<u64>::new(0));
         let tick_after_read = Arc::clone(&ticks);
-        let hook: Arc<dyn Fn() + Send + Sync> = Arc::new(move || tick_after_read.store(5, Ordering::Release));
+        let hook: Arc<dyn Fn() + Send + Sync> = Arc::new(move || tick_after_read.store(5));
         let (filesystem, reads) = ProviderFs::deadline_after_first_read(&[b'x'; 32], hook);
         let operation_options = qubit_operation::OperationOptions {
             context: qubit_operation::ContextOptions {
@@ -1384,13 +1386,13 @@ mod file_operation_tests {
         );
         assert_eq!(
             1,
-            reads.load(Ordering::SeqCst),
+            reads.load_seq_cst(),
             "deadline after the successful first read blocks the next Provider read"
         );
         assert!(read_tree.consumed() > 0, "successful first read remains charged");
         assert_eq!(
             0,
-            fake.calls.load(Ordering::SeqCst),
+            fake.calls.load_seq_cst(),
             "command execution must not start after the staging deadline"
         );
         assert_eq!(0, harness.services.staging_budget().used_bytes());
@@ -1409,7 +1411,7 @@ mod file_operation_tests {
             true,
         );
         assert!(matches!(outcome, OperationOutcome::Stopped(_)));
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fake.calls.load_seq_cst(), 0);
         block_on(handle.wait_settlement());
         cleanup(&harness);
     }
@@ -1520,7 +1522,7 @@ mod file_operation_tests {
                 other => panic!("unexpected managed command outcome: {other:?}"),
             };
             assert_eq!(candidates.candidates[0].mime_type, "application/x-command-result");
-            assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(fake.calls.load_seq_cst(), 1);
             assert!(block_on(handle.wait_settlement()).all_released());
             cleanup(&harness);
         }
@@ -1547,8 +1549,8 @@ mod file_operation_tests {
                 other => panic!("unexpected managed command outcome: {other:?}"),
             };
             assert_eq!(candidates.candidates[0].mime_type, "application/x-command-result");
-            assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
-            assert!(reads.load(Ordering::SeqCst) > 0);
+            assert_eq!(fake.calls.load_seq_cst(), 1);
+            assert!(reads.load_seq_cst() > 0);
             assert!(block_on(handle.wait_settlement()).all_released());
             cleanup(&harness);
         }
@@ -1568,7 +1570,7 @@ mod file_operation_tests {
             other => panic!("unexpected managed command outcome: {other:?}"),
         };
         assert!(candidates.candidates.is_empty());
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.calls.load_seq_cst(), 1);
         assert!(block_on(handle.wait_settlement()).all_released());
         cleanup(&harness);
     }
@@ -1605,7 +1607,7 @@ mod file_operation_tests {
             block_on(handle.wait_outcome()).unwrap(),
             OperationOutcome::Failed(MimeError::CompleteContentRequired)
         ));
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fake.calls.load_seq_cst(), 0);
         assert!(block_on(handle.wait_settlement()).all_released());
         cleanup(&harness);
     }
@@ -1623,7 +1625,7 @@ mod file_operation_tests {
             outcome,
             OperationOutcome::Failed(MimeError::BudgetExceeded { kind: "staging", .. })
         ));
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fake.calls.load_seq_cst(), 0);
         block_on(handle.wait_settlement());
 
         let options = MimeOperationOptions {
@@ -1635,7 +1637,7 @@ mod file_operation_tests {
             outcome,
             OperationOutcome::Failed(MimeError::InvalidOperationBudget)
         ));
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(fake.calls.load_seq_cst(), 0);
         block_on(handle.wait_settlement());
         cleanup(&harness);
     }
@@ -1658,8 +1660,8 @@ mod file_operation_tests {
                 limit: 4,
             })
         ));
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
-        assert_eq!(reads.load(Ordering::SeqCst), 2, "data and L+1 sentinel are read");
+        assert_eq!(fake.calls.load_seq_cst(), 0);
+        assert_eq!(reads.load_seq_cst(), 2, "data and L+1 sentinel are read");
         block_on(handle.wait_settlement());
         cleanup(&harness);
     }
@@ -1676,8 +1678,8 @@ mod file_operation_tests {
         let (handle, outcome, read_tree) =
             submit_provider(&harness, filesystem, options, Some(stop_context), Default::default());
         assert!(matches!(outcome, OperationOutcome::Stopped(_)));
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
-        assert_eq!(reads.load(Ordering::SeqCst), 1, "no read begins after stop");
+        assert_eq!(fake.calls.load_seq_cst(), 0);
+        assert_eq!(reads.load_seq_cst(), 1, "no read begins after stop");
         assert_eq!(read_tree.remaining(), 1022, "the returned bytes remain charged");
         assert!(block_on(handle.wait_settlement()).all_released());
         assert_eq!(harness.services.staging_budget().used_bytes(), 0);
@@ -1692,7 +1694,7 @@ mod file_operation_tests {
                 reason: StopReason::Timeout,
                 accepted_at: None,
             }))))),
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             observation: Arc::new(std::sync::Mutex::new(None)),
             helper_ref: Some(Arc::clone(&held)),
         });
@@ -1708,7 +1710,7 @@ mod file_operation_tests {
             OperationOutcome::Failed(MimeError::OperationStopped(report))
                 if report.reason == StopReason::Timeout
         ));
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.calls.load_seq_cst(), 1);
         let resource = held.lock().unwrap().take().unwrap();
         let path = resource.path().unwrap();
         assert!(path.exists(), "helper reference keeps the staged file alive");
@@ -1882,7 +1884,7 @@ mod file_operation_tests {
     fn test_command_dispatch_queue_full_after_staging_cleans_up_without_running_command() {
         #[derive(Debug, Default)]
         struct StageThenRejectPort {
-            calls: AtomicUsize,
+            calls: Atomic<usize>,
             events: std::sync::Mutex<Vec<&'static str>>,
         }
         impl MimeExecutionPort for StageThenRejectPort {
@@ -1904,7 +1906,7 @@ mod file_operation_tests {
                 &self,
                 job: Box<dyn FnOnce() + Send + 'static>,
             ) -> Result<(), crate::MimeExecutionDispatchFailure> {
-                let call = self.calls.fetch_add(1, Ordering::SeqCst);
+                let call = self.calls.seq_cst().fetch_add(1);
                 if call < 2 {
                     self.events
                         .lock()
@@ -1927,7 +1929,7 @@ mod file_operation_tests {
         let port = Arc::new(StageThenRejectPort::default());
         let services = MimeExecutionServices::new(manager, group.clone(), port.clone(), 1024).unwrap();
         services.prepare().unwrap();
-        let runner_invocations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let runner_invocations = Arc::new(Atomic::<usize>::new(0));
         let detector = FileCommandMimeDetector::new()
             .with_execution_services(services.clone())
             .with_test_runner_invocations(Arc::clone(&runner_invocations));
@@ -1958,7 +1960,7 @@ mod file_operation_tests {
         assert_eq!("command_submit_rejected", port.events.lock().unwrap()[2]);
         assert_eq!(
             0,
-            runner_invocations.load(Ordering::SeqCst),
+            runner_invocations.load_seq_cst(),
             "managed runner must not be invoked"
         );
         let settlement = block_on(operation.wait_settlement());
@@ -1968,7 +1970,7 @@ mod file_operation_tests {
         );
         assert_eq!(
             3,
-            port.calls.load(Ordering::SeqCst),
+            port.calls.load_seq_cst(),
             "staging and rejected command dispatches"
         );
         assert!(port.events.lock().unwrap()[3..].contains(&"cleanup"));

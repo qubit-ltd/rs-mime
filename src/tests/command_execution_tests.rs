@@ -23,8 +23,8 @@ use crate::detector::MimeExecutionPort;
 #[test]
 fn test_legacy_execution_port_fallback_preserves_rejected_job_and_debug_reason() {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
+
+    use qubit_atomic::Atomic;
 
     #[derive(Debug)]
     struct LegacyRejectPort;
@@ -46,10 +46,10 @@ fn test_legacy_execution_port_fallback_preserves_rejected_job_and_debug_reason()
         }
     }
 
-    let ran = Arc::new(AtomicBool::new(false));
+    let ran = Arc::new(Atomic::<bool>::new(false));
     let job_ran = Arc::clone(&ran);
     let failure = LegacyRejectPort
-        .try_dispatch_with_status(Box::new(move || job_ran.store(true, Ordering::SeqCst)))
+        .try_dispatch_with_status(Box::new(move || job_ran.store_seq_cst(true)))
         .expect_err("the legacy dispatcher deliberately rejects work");
 
     assert_eq!(MimeExecutionDispatchFailureKind::Unavailable, failure.kind());
@@ -57,7 +57,7 @@ fn test_legacy_execution_port_fallback_preserves_rejected_job_and_debug_reason()
     assert!(debug.contains("Unavailable"));
     assert!(!debug.contains("job:"));
     failure.into_job()();
-    assert!(ran.load(Ordering::SeqCst), "the original job remains recoverable");
+    assert!(ran.load_seq_cst(), "the original job remains recoverable");
 }
 
 #[test]
@@ -138,14 +138,14 @@ mod managed_command_executor_tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
     use std::time::Duration;
+
+    use qubit_atomic::Atomic;
 
     use qubit_command::Command;
     use qubit_command::CommandRunner;
@@ -180,8 +180,8 @@ mod managed_command_executor_tests {
 
     struct ManualClockState {
         domain: ClockDomainId,
-        ticks: std::sync::atomic::AtomicU64,
-        next_id: std::sync::atomic::AtomicU64,
+        ticks: Atomic<u64>,
+        next_id: Atomic<u64>,
         registrations: Mutex<HashMap<u64, (u64, std::task::Waker)>>,
     }
 
@@ -191,14 +191,14 @@ mod managed_command_executor_tests {
         fn new() -> Arc<Self> {
             Arc::new(Self(Arc::new(ManualClockState {
                 domain: ClockDomainId::new_unique(),
-                ticks: std::sync::atomic::AtomicU64::new(0),
-                next_id: std::sync::atomic::AtomicU64::new(1),
+                ticks: Atomic::<u64>::new(0),
+                next_id: Atomic::<u64>::new(1),
                 registrations: Mutex::new(HashMap::new()),
             })))
         }
 
         fn advance_to(&self, ticks: u64) {
-            self.0.ticks.store(ticks, std::sync::atomic::Ordering::SeqCst);
+            self.0.ticks.store_seq_cst(ticks);
             let wakes = self
                 .0
                 .registrations
@@ -224,10 +224,10 @@ mod managed_command_executor_tests {
     }
     impl ClockSource for ManualClock {
         fn now(&self) -> MonotonicTime {
-            MonotonicTime::new(self.0.domain, self.0.ticks.load(std::sync::atomic::Ordering::SeqCst))
+            MonotonicTime::new(self.0.domain, self.0.ticks.load_seq_cst())
         }
         fn register_deadline(&self, at: MonotonicTime, wake: std::task::Waker) -> Box<dyn TimerRegistration> {
-            let id = self.0.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let id = self.0.next_id.seq_cst().fetch_add(1);
             self.0
                 .registrations
                 .lock()
@@ -486,7 +486,7 @@ mod managed_command_executor_tests {
             worker: MimeExecutionWorker::new(staging_port.clone()),
         };
         let read_tree = services.new_read_tree(64);
-        let runner_invocations = Arc::new(AtomicUsize::new(0));
+        let runner_invocations = Arc::new(Atomic::<usize>::new(0));
         let executor = ManagedCommandExecutor::with_runner_invocations(
             MimeExecutionWorker::new(worker_port.clone()),
             Arc::clone(&runner_invocations),
@@ -547,7 +547,7 @@ mod managed_command_executor_tests {
             command_result.as_ref().err()
         );
         assert!(matches!(outcome, OperationOutcome::Succeeded(())));
-        assert_eq!(0, runner_invocations.load(Ordering::SeqCst));
+        assert_eq!(0, runner_invocations.load_seq_cst());
         assert!(block_on(operation.wait_settlement()).all_released());
         assert!(!staged_path.exists(), "confirmed abandonment permits staged cleanup");
         assert_eq!(0, budget.used_bytes());

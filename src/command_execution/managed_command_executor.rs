@@ -8,8 +8,9 @@
 //! Managed async command adapter implementation.
 
 use std::sync::Arc;
+
 #[cfg(test)]
-use std::sync::atomic::AtomicUsize;
+use qubit_atomic::Atomic;
 
 use qubit_command::CommandError;
 use qubit_operation::AsyncOperationHandle;
@@ -37,7 +38,7 @@ pub(crate) struct ManagedCommandExecutor {
     worker: MimeExecutionWorker,
     /// Optional test observer for the actual managed runner call site.
     #[cfg(test)]
-    runner_invocations: Option<Arc<AtomicUsize>>,
+    runner_invocations: Option<Arc<Atomic<usize>>>,
 }
 impl ManagedCommandExecutor {
     /// Creates an executor bound to a prepared worker.
@@ -62,7 +63,7 @@ impl ManagedCommandExecutor {
     /// - `worker`: Fixed-capacity worker that accepts command jobs.
     /// - `runner_invocations`: Counter incremented when the runner is invoked.
     #[cfg(test)]
-    pub(crate) fn with_runner_invocations(worker: MimeExecutionWorker, runner_invocations: Arc<AtomicUsize>) -> Self {
+    pub(crate) fn with_runner_invocations(worker: MimeExecutionWorker, runner_invocations: Arc<Atomic<usize>>) -> Self {
         Self {
             worker,
             runner_invocations: Some(runner_invocations),

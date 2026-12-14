@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use super::fixed_queue::FixedQueue;
 use super::queue_state::QueueState;
@@ -31,11 +31,11 @@ pub struct FixedMimeExecutionPort {
     /// Serializes preparation attempts without blocking dispatch.
     prepare_lock: Mutex<()>,
     /// Whether worker threads are currently being created.
-    preparing: AtomicBool,
+    preparing: Atomic<bool>,
     /// Shared result of shutdown, held locked until all workers have exited.
     shutdown_failed: Mutex<Option<bool>>,
     /// Whether shutdown has been requested.
-    stopped: AtomicBool,
+    stopped: Atomic<bool>,
 }
 
 impl std::fmt::Debug for FixedMimeExecutionPort {
@@ -57,8 +57,8 @@ impl std::fmt::Debug for FixedMimeExecutionPort {
                 "prepared",
                 &self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
             )
-            .field("stopped", &self.stopped.load(Ordering::Acquire))
-            .field("preparing", &self.preparing.load(Ordering::Acquire))
+            .field("stopped", &self.stopped.load())
+            .field("preparing", &self.preparing.load())
             .finish()
     }
 }
@@ -81,9 +81,9 @@ impl FixedMimeExecutionPort {
             queue_capacity: queue_capacity.max(1),
             running: Mutex::new(None),
             prepare_lock: Mutex::new(()),
-            preparing: AtomicBool::new(false),
+            preparing: Atomic::<bool>::new(false),
             shutdown_failed: Mutex::new(None),
-            stopped: AtomicBool::new(false),
+            stopped: Atomic::<bool>::new(false),
         }
     }
 
@@ -101,13 +101,13 @@ impl FixedMimeExecutionPort {
         mut spawn_worker: impl FnMut(usize, Arc<FixedQueue>) -> std::io::Result<std::thread::JoinHandle<()>>,
     ) -> Result<(), MimeError> {
         let _prepare_guard = self.prepare_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.stopped.load(Ordering::Acquire) {
+        if self.stopped.load() {
             return Err(MimeError::ExecutionServicesRequired);
         }
         if self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
             return Ok(());
         }
-        self.preparing.store(true, Ordering::Release);
+        self.preparing.store(true);
         let queue = Arc::new(FixedQueue {
             state: Mutex::new(QueueState {
                 jobs: std::collections::VecDeque::with_capacity(self.queue_capacity),
@@ -130,13 +130,13 @@ impl FixedMimeExecutionPort {
                     for thread in threads {
                         let _ = thread.join();
                     }
-                    self.preparing.store(false, Ordering::Release);
+                    self.preparing.store(false);
                     return Err(MimeError::ExecutionServicesRequired);
                 }
             }
         }
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        if self.stopped.load(Ordering::Acquire) {
+        if self.stopped.load() {
             {
                 let mut state = queue.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.closed = true;
@@ -145,11 +145,11 @@ impl FixedMimeExecutionPort {
             for thread in threads {
                 let _ = thread.join();
             }
-            self.preparing.store(false, Ordering::Release);
+            self.preparing.store(false);
             return Err(MimeError::ExecutionServicesRequired);
         }
         *running = Some(RunningWorkers { queue, threads });
-        self.preparing.store(false, Ordering::Release);
+        self.preparing.store(false);
         Ok(())
     }
 
@@ -190,7 +190,7 @@ impl FixedMimeExecutionPort {
         // dispatch remains nonblocking; shutdown still waits for that work.
         let _prepare_guard = self.prepare_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut slot = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        self.stopped.store(true, Ordering::Release);
+        self.stopped.store(true);
         let Some(running) = slot.take() else {
             *shutdown_failed = Some(false);
             return Ok(());
@@ -223,7 +223,7 @@ impl Drop for FixedMimeExecutionPort {
         let Some(running) = slot.take() else {
             return;
         };
-        self.stopped.store(true, Ordering::Release);
+        self.stopped.store(true);
         {
             let mut state = running.queue.state.lock().unwrap_or_else(|e| e.into_inner());
             state.closed = true;
@@ -285,14 +285,14 @@ impl MimeExecutionPort for FixedMimeExecutionPort {
         &self,
         job: Box<dyn FnOnce() + Send + 'static>,
     ) -> Result<(), MimeExecutionDispatchFailure> {
-        if self.stopped.load(Ordering::Acquire) || self.preparing.load(Ordering::Acquire) {
+        if self.stopped.load() || self.preparing.load() {
             return Err(MimeExecutionDispatchFailure::new(
                 MimeExecutionDispatchFailureKind::Unavailable,
                 job,
             ));
         }
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        if self.stopped.load(Ordering::Acquire) {
+        if self.stopped.load() {
             return Err(MimeExecutionDispatchFailure::new(
                 MimeExecutionDispatchFailureKind::Unavailable,
                 job,
@@ -364,9 +364,9 @@ fn worker_loop(queue: Arc<FixedQueue>) {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
+
+    use qubit_atomic::Atomic;
 
     use super::FixedMimeExecutionPort;
     use super::FixedQueue;
@@ -378,15 +378,15 @@ mod tests {
     #[test]
     fn test_unprepared_dispatch_returns_the_original_job_for_recovery() {
         let port = FixedMimeExecutionPort::new(1, 1);
-        let ran = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(Atomic::<bool>::new(false));
         let job_ran = Arc::clone(&ran);
         let returned = port
-            .try_dispatch(Box::new(move || job_ran.store(true, Ordering::SeqCst)))
+            .try_dispatch(Box::new(move || job_ran.store_seq_cst(true)))
             .expect_err("unprepared port must reject dispatch");
 
-        assert!(!ran.load(Ordering::SeqCst));
+        assert!(!ran.load_seq_cst());
         returned();
-        assert!(ran.load(Ordering::SeqCst));
+        assert!(ran.load_seq_cst());
         port.shutdown().unwrap();
     }
 
@@ -410,12 +410,12 @@ mod tests {
             .expect("prepare should reach worker creation");
 
         let dispatch_port = Arc::clone(&port);
-        let job_ran = Arc::new(AtomicBool::new(false));
+        let job_ran = Arc::new(Atomic::<bool>::new(false));
         let job_ran_in_dispatch = Arc::clone(&job_ran);
         let (dispatch_tx, dispatch_rx) = mpsc::channel();
         let dispatch = std::thread::spawn(move || {
             let result = dispatch_port.try_dispatch_with_status(Box::new(move || {
-                job_ran_in_dispatch.store(true, Ordering::SeqCst);
+                job_ran_in_dispatch.store_seq_cst(true);
             }));
             let outcome = result.map_err(|failure| {
                 let kind = failure.kind();
@@ -434,7 +434,7 @@ mod tests {
         });
         dispatch.join().unwrap();
         assert_eq!(Err(MimeExecutionDispatchFailureKind::Unavailable), outcome);
-        assert!(job_ran.load(Ordering::SeqCst), "rejected work is returned");
+        assert!(job_ran.load_seq_cst(), "rejected work is returned");
         port.shutdown().unwrap();
     }
 
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn test_prepare_failure_closes_and_joins_workers_already_started() {
         let port = FixedMimeExecutionPort::new(2, 1);
-        let exited = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(Atomic::<bool>::new(false));
         let worker_exited = Arc::clone(&exited);
         let result = port.prepare_with(|index, queue| {
             if index == 1 {
@@ -491,12 +491,12 @@ mod tests {
             let worker_exited = Arc::clone(&worker_exited);
             std::thread::Builder::new().spawn(move || {
                 super::worker_loop(queue);
-                worker_exited.store(true, Ordering::SeqCst);
+                worker_exited.store_seq_cst(true);
             })
         });
 
         assert!(result.is_err());
-        assert!(exited.load(Ordering::SeqCst), "started worker must be joined");
+        assert!(exited.load_seq_cst(), "started worker must be joined");
         assert!(port.prepare().is_ok(), "failed preparation can be retried");
         port.shutdown().unwrap();
     }
@@ -507,7 +507,7 @@ mod tests {
         port.prepare().unwrap();
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
-        let drained = Arc::new(AtomicBool::new(false));
+        let drained = Arc::new(Atomic::<bool>::new(false));
         let first_release = release_rx;
         assert!(
             port.try_dispatch(Box::new(move || {
@@ -520,7 +520,7 @@ mod tests {
         started_rx.recv().unwrap();
         let queued_ran = Arc::clone(&drained);
         assert!(
-            port.try_dispatch(Box::new(move || queued_ran.store(true, Ordering::SeqCst)))
+            port.try_dispatch(Box::new(move || queued_ran.store_seq_cst(true)))
                 .is_ok()
         );
 
@@ -528,16 +528,16 @@ mod tests {
         let shutdown = std::thread::spawn(move || shutdown_port.shutdown());
         release_tx.send(()).unwrap();
         shutdown.join().unwrap().unwrap();
-        assert!(drained.load(Ordering::SeqCst), "shutdown must drain accepted jobs");
-        let rejected_ran = Arc::new(AtomicBool::new(false));
+        assert!(drained.load_seq_cst(), "shutdown must drain accepted jobs");
+        let rejected_ran = Arc::new(Atomic::<bool>::new(false));
         let rejected_job_ran = Arc::clone(&rejected_ran);
         let rejected = port
-            .try_dispatch(Box::new(move || rejected_job_ran.store(true, Ordering::SeqCst)))
+            .try_dispatch(Box::new(move || rejected_job_ran.store_seq_cst(true)))
             .expect_err("shutdown is terminal");
-        assert!(!rejected_ran.load(Ordering::SeqCst));
+        assert!(!rejected_ran.load_seq_cst());
         rejected();
         assert!(
-            rejected_ran.load(Ordering::SeqCst),
+            rejected_ran.load_seq_cst(),
             "shutdown returns ownership of rejected work"
         );
     }
@@ -820,18 +820,18 @@ mod tests {
         queue.state.lock().unwrap().closed = true;
         queue.ready.notify_all();
 
-        let ran = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(Atomic::<bool>::new(false));
         let job_ran = Arc::clone(&ran);
         let rejected = port
-            .try_dispatch_with_status(Box::new(move || job_ran.store(true, Ordering::SeqCst)))
+            .try_dispatch_with_status(Box::new(move || job_ran.store_seq_cst(true)))
             .expect_err("a closed queue cannot accept work");
         assert_eq!(
             crate::detector::MimeExecutionDispatchFailureKind::Unavailable,
             rejected.kind()
         );
-        assert!(!ran.load(Ordering::SeqCst));
+        assert!(!ran.load_seq_cst());
         rejected.into_job()();
-        assert!(ran.load(Ordering::SeqCst));
+        assert!(ran.load_seq_cst());
         port.shutdown().unwrap();
     }
 
@@ -895,14 +895,14 @@ mod tests {
         port.shutdown().unwrap();
 
         assert!(port.prepare().is_err(), "shutdown permanently closes preparation");
-        let ran = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(Atomic::<bool>::new(false));
         let job_ran = Arc::clone(&ran);
         let returned = port
-            .try_dispatch(Box::new(move || job_ran.store(true, Ordering::SeqCst)))
+            .try_dispatch(Box::new(move || job_ran.store_seq_cst(true)))
             .expect_err("a terminal port must return ownership of new work");
-        assert!(!ran.load(Ordering::SeqCst));
+        assert!(!ran.load_seq_cst());
         returned();
-        assert!(ran.load(Ordering::SeqCst));
+        assert!(ran.load_seq_cst());
     }
 
     #[test]
@@ -981,31 +981,31 @@ mod tests {
         );
         started_rx.recv().unwrap();
 
-        let accepted_ran = Arc::new(AtomicBool::new(false));
+        let accepted_ran = Arc::new(Atomic::<bool>::new(false));
         let accepted_job_ran = Arc::clone(&accepted_ran);
         assert!(
-            port.try_dispatch(Box::new(move || accepted_job_ran.store(true, Ordering::SeqCst)))
+            port.try_dispatch(Box::new(move || accepted_job_ran.store_seq_cst(true)))
                 .is_ok()
         );
 
-        let rejected_ran = Arc::new(AtomicBool::new(false));
+        let rejected_ran = Arc::new(Atomic::<bool>::new(false));
         let rejected_job_ran = Arc::clone(&rejected_ran);
         let rejected = port
-            .try_dispatch_with_status(Box::new(move || rejected_job_ran.store(true, Ordering::SeqCst)))
+            .try_dispatch_with_status(Box::new(move || rejected_job_ran.store_seq_cst(true)))
             .expect_err("capacity is occupied by the accepted queued job");
         assert_eq!(
             crate::detector::MimeExecutionDispatchFailureKind::QueueFull,
             rejected.kind(),
         );
-        assert!(!rejected_ran.load(Ordering::SeqCst));
+        assert!(!rejected_ran.load_seq_cst());
         rejected.into_job()();
-        assert!(rejected_ran.load(Ordering::SeqCst), "rejection preserves job ownership");
-        assert!(!accepted_ran.load(Ordering::SeqCst));
+        assert!(rejected_ran.load_seq_cst(), "rejection preserves job ownership");
+        assert!(!accepted_ran.load_seq_cst());
 
         release_tx.send(()).unwrap();
         port.shutdown().unwrap();
         assert!(
-            accepted_ran.load(Ordering::SeqCst),
+            accepted_ran.load_seq_cst(),
             "shutdown drains previously accepted work"
         );
     }

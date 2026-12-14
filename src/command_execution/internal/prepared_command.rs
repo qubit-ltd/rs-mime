@@ -9,13 +9,11 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-#[cfg(test)]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
+
+use qubit_atomic::Atomic;
 
 use qubit_command::Command;
 use qubit_command::CommandCancellation;
@@ -71,16 +69,16 @@ pub(in crate::command_execution) struct PreparedCommand {
     /// Framework settlement report for the child operation.
     settlement: PollSignal<Arc<SettlementReport>>,
     /// Whether the worker has begun executing the command.
-    started: AtomicBool,
+    started: Atomic<bool>,
     /// Whether the worker has relinquished staged input.
-    released: AtomicBool,
+    released: Atomic<bool>,
     /// First requested stop reason, when one has been supplied.
     stop_reason: Mutex<Option<StopReason>>,
     /// Cancellation signal observed by the command runner.
     cancellation: CommandCancellation,
     /// Counter incremented immediately before the managed runner is invoked.
     #[cfg(test)]
-    runner_invocations: Option<Arc<AtomicUsize>>,
+    runner_invocations: Option<Arc<Atomic<usize>>>,
 }
 
 impl PreparedExternalOperation<MimeCommandOutput, CommandError> for PreparedCommand {
@@ -146,7 +144,7 @@ impl PreparedExternalOperation<MimeCommandOutput, CommandError> for PreparedComm
                 task,
                 cancellation,
             } = payload;
-            task.started.store(true, Ordering::Release);
+            task.started.store(true);
             if let Some(reason) = task.current_stop_reason(&context) {
                 drop(input);
                 task.publish_stopped(reason);
@@ -155,7 +153,7 @@ impl PreparedExternalOperation<MimeCommandOutput, CommandError> for PreparedComm
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
                 if let Some(runner_invocations) = &task.runner_invocations {
-                    runner_invocations.fetch_add(1, Ordering::SeqCst);
+                    runner_invocations.seq_cst().fetch_add(1);
                 }
                 SystemMimeCommandExecutor.run_cancellable(&runner, command, cancellation)
             }));
@@ -186,7 +184,7 @@ impl PreparedExternalOperation<MimeCommandOutput, CommandError> for PreparedComm
                 }),
             };
             task.publish(outcome);
-            task.released.store(true, Ordering::Release);
+            task.released.store(true);
             task.publish_release();
         };
         let abandon = |CommandDispatchPayload { input, task, .. }| {
@@ -203,12 +201,12 @@ impl PreparedExternalOperation<MimeCommandOutput, CommandError> for PreparedComm
                 ),
                 source: Some(Arc::new(MimeExecutionDispatchFailureKind::Unavailable)),
             }));
-            task.released.store(true, Ordering::Release);
+            task.released.store(true);
             task.publish_release();
         };
         if let Err((kind, payload)) = self.worker.try_dispatch_guarded(payload, run, abandon) {
             drop(payload);
-            self.released.store(true, Ordering::Release);
+            self.released.store(true);
             self.publish_release();
             return Err(ExecutionFailure {
                 operation_id: self
@@ -229,7 +227,7 @@ impl PreparedExternalOperation<MimeCommandOutput, CommandError> for PreparedComm
     /// Releases an unactivated command request after adapter abandonment.
     fn abandon(self: Arc<Self>) {
         self.request.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.released.store(true, Ordering::Release);
+        self.released.store(true);
         self.publish_release();
     }
 
@@ -267,9 +265,9 @@ impl OperationControl for PreparedCommand {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .expect("bound before snapshot"),
-            execution: if self.released.load(Ordering::Acquire) {
+            execution: if self.released.load() {
                 ExecutionPhase::Finished
-            } else if self.started.load(Ordering::Acquire) {
+            } else if self.started.load() {
                 ExecutionPhase::Running
             } else {
                 ExecutionPhase::Queued
@@ -279,7 +277,7 @@ impl OperationControl for PreparedCommand {
                 accepted_at: None,
             }),
             outcome: self.summary.value(),
-            input_released: self.released.load(Ordering::Acquire),
+            input_released: self.released.load(),
             settlement: self.settlement.value(),
         }
     }
@@ -378,7 +376,7 @@ impl PreparedCommand {
             reason,
             accepted_at: None,
         }));
-        self.released.store(true, Ordering::Release);
+        self.released.store(true);
         self.publish_release();
     }
 
@@ -423,7 +421,7 @@ impl PreparedCommand {
         runner: CommandRunner,
         command: Command,
         input: ResourceRef<StagedMimeInput>,
-        runner_invocations: Arc<AtomicUsize>,
+        runner_invocations: Arc<Atomic<usize>>,
     ) -> Self {
         Self::new_internal(worker, runner, command, input, Some(runner_invocations))
     }
@@ -444,7 +442,7 @@ impl PreparedCommand {
         runner: CommandRunner,
         command: Command,
         input: ResourceRef<StagedMimeInput>,
-        #[cfg(test)] runner_invocations: Option<Arc<AtomicUsize>>,
+        #[cfg(test)] runner_invocations: Option<Arc<Atomic<usize>>>,
     ) -> Self {
         Self {
             worker,
@@ -454,8 +452,8 @@ impl PreparedCommand {
             summary: PollSignal::new(),
             release: PollSignal::new(),
             settlement: PollSignal::new(),
-            started: AtomicBool::new(false),
-            released: AtomicBool::new(false),
+            started: Atomic::<bool>::new(false),
+            released: Atomic::<bool>::new(false),
             stop_reason: Mutex::new(None),
             cancellation: CommandCancellation::new(),
             #[cfg(test)]
@@ -534,13 +532,12 @@ mod tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use qubit_command::Command;
     use qubit_command::CommandError;
@@ -580,12 +577,12 @@ mod tests {
 
     struct HeldClock {
         domain: ClockDomainId,
-        ticks: std::sync::atomic::AtomicU64,
+        ticks: Atomic<u64>,
     }
 
     impl ClockSource for HeldClock {
         fn now(&self) -> MonotonicTime {
-            MonotonicTime::new(self.domain, self.ticks.load(Ordering::SeqCst))
+            MonotonicTime::new(self.domain, self.ticks.load_seq_cst())
         }
 
         fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
@@ -595,14 +592,14 @@ mod tests {
 
     struct StopLockWake {
         command: Weak<PreparedCommand>,
-        lock_was_free: Arc<AtomicBool>,
+        lock_was_free: Arc<Atomic<bool>>,
     }
 
     impl Wake for StopLockWake {
         fn wake(self: Arc<Self>) {
             let command = self.command.upgrade().expect("command remains alive");
             let lock_was_free = !matches!(command.stop_reason.try_lock(), Err(std::sync::TryLockError::WouldBlock));
-            self.lock_was_free.store(lock_was_free, Ordering::SeqCst);
+            self.lock_was_free.store_seq_cst(lock_was_free);
             panic!("observer wake failed after reentering stop state");
         }
     }
@@ -677,7 +674,7 @@ mod tests {
         };
         let read_tree = services.new_read_tree(64);
         let body_services = Arc::clone(&services);
-        let runner_invocations = Arc::new(AtomicUsize::new(0));
+        let runner_invocations = Arc::new(Atomic::<usize>::new(0));
         let operation_runner_invocations = Arc::clone(&runner_invocations);
         let input = OwnedMimeInput::bytes(Arc::from(b"prepared-command-input".as_slice()), InputExtent::Complete);
         let mut operation = block_on(group.try_submit_async(Default::default(), move |scope| async move {
@@ -743,7 +740,7 @@ mod tests {
                                     assert!(matches!(prepared.poll_settlement(&mut context), Poll::Pending));
                                 }
                                 if stop_when_running {
-                                    while runner_invocations.load(Ordering::Acquire) == 0 {
+                                    while runner_invocations.load() == 0 {
                                         assert!(
                                             std::time::Instant::now() < deadline,
                                             "worker never invoked the managed command runner"
@@ -794,7 +791,7 @@ mod tests {
                 queued_job_done.expect("queued callback").recv().unwrap();
             }
             command_worker.shutdown()?;
-            Ok::<_, MimeError>((result, snapshot, runner_invocations.load(Ordering::SeqCst)))
+            Ok::<_, MimeError>((result, snapshot, runner_invocations.load_seq_cst()))
         }))
         .unwrap();
         let result = match block_on(operation.wait_outcome()).unwrap() {
@@ -1238,7 +1235,7 @@ mod tests {
             );
             started_rx.recv().unwrap();
 
-            let runner_invocations = Arc::new(AtomicUsize::new(0));
+            let runner_invocations = Arc::new(Atomic::<usize>::new(0));
             let command = Arc::new(PreparedCommand::new_with_runner_invocations(
                 MimeExecutionWorker::new(port),
                 CommandRunner::new(std::time::Duration::from_secs(1)).disable_logging(true),
@@ -1249,7 +1246,7 @@ mod tests {
             poison_prepared_command_lock(Arc::clone(&command), PreparedCommandLock::StopReason);
             command.bind(scope.id()).unwrap();
             let operation_id = scope.id();
-            let stop_lock_was_free = Arc::new(AtomicBool::new(false));
+            let stop_lock_was_free = Arc::new(Atomic::<bool>::new(false));
             {
                 let wake = Waker::from(Arc::new(StopLockWake {
                     command: Arc::downgrade(&command),
@@ -1277,8 +1274,8 @@ mod tests {
             assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
             assert!(matches!(snapshot.stop, Some(report) if report.reason == StopReason::ParentStopped));
             assert!(snapshot.input_released);
-            assert_eq!(0, runner_invocations.load(Ordering::SeqCst));
-            assert!(stop_lock_was_free.load(Ordering::SeqCst));
+            assert_eq!(0, runner_invocations.load_seq_cst());
+            assert!(stop_lock_was_free.load_seq_cst());
             Ok::<_, MimeError>(())
         }))
         .unwrap();
@@ -1317,7 +1314,7 @@ mod tests {
         let read_tree = services.new_read_tree(64);
         let clock = Arc::new(HeldClock {
             domain: ClockDomainId::new_unique(),
-            ticks: std::sync::atomic::AtomicU64::new(0),
+            ticks: Atomic::<u64>::new(0),
         });
         let operation_options = OperationOptions {
             context: ContextOptions {
@@ -1346,7 +1343,7 @@ mod tests {
             );
             blocker_started_rx.recv().unwrap();
 
-            let runner_invocations = Arc::new(AtomicUsize::new(0));
+            let runner_invocations = Arc::new(Atomic::<usize>::new(0));
             let command = Arc::new(PreparedCommand::new_with_runner_invocations(
                 MimeExecutionWorker::new(port),
                 CommandRunner::new(std::time::Duration::from_secs(1)).disable_logging(true),
@@ -1363,7 +1360,7 @@ mod tests {
             if cache_stop_before_expiry {
                 command.request_stop(StopReason::ParentStopped);
             }
-            clock.ticks.store(10, Ordering::SeqCst);
+            clock.ticks.store_seq_cst(10);
             release_blocker_tx.send(()).unwrap();
             let outcome = std::future::poll_fn(|cx| command.poll_take_outcome(cx)).await;
             let expected_reason = if cache_stop_before_expiry {
@@ -1376,7 +1373,7 @@ mod tests {
             assert_eq!(operation_id, release.operation_id);
             let settlement = std::future::poll_fn(|cx| command.poll_settlement(cx)).await;
             assert_eq!(qubit_operation::SettlementStatus::Released, settlement.status);
-            assert_eq!(0, runner_invocations.load(Ordering::SeqCst));
+            assert_eq!(0, runner_invocations.load_seq_cst());
             assert!(command.snapshot().input_released);
             Ok::<_, MimeError>(())
         }))

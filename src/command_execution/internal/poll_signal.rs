@@ -133,25 +133,25 @@ impl<T> PollSignal<T> {
 mod tests {
     use std::sync::Arc;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::Atomic;
+
     use super::PollSignal;
 
     struct ReenterSignalWake {
         signal: Weak<PollSignal<u8>>,
-        lock_was_free: Arc<AtomicBool>,
+        lock_was_free: Arc<Atomic<bool>>,
     }
 
     impl Wake for ReenterSignalWake {
         fn wake(self: Arc<Self>) {
             let signal = self.signal.upgrade().expect("signal remains alive");
             self.lock_was_free
-                .store(signal.state.try_lock().is_ok(), Ordering::SeqCst);
+                .store_seq_cst(signal.state.try_lock().is_ok());
         }
     }
 
@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn test_wake_can_reenter_signal_after_publication() {
         let signal = Arc::new(PollSignal::new());
-        let lock_was_free = Arc::new(AtomicBool::new(false));
+        let lock_was_free = Arc::new(Atomic::<bool>::new(false));
         let waker = Waker::from(Arc::new(ReenterSignalWake {
             signal: Arc::downgrade(&signal),
             lock_was_free: Arc::clone(&lock_was_free),
@@ -204,7 +204,7 @@ mod tests {
 
         signal.publish(9);
 
-        assert!(lock_was_free.load(Ordering::SeqCst));
+        assert!(lock_was_free.load_seq_cst());
         assert_eq!(Some(9), signal.value());
     }
 

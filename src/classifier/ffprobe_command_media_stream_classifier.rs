@@ -12,6 +12,8 @@ use std::path::Path;
 use std::path::absolute;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
+
 use qubit_command::Command;
 use qubit_command::CommandRunner;
 use qubit_operation::OperationScope;
@@ -65,7 +67,7 @@ pub struct FfprobeCommandMediaStreamClassifier {
     async_executor: Option<Arc<dyn AsyncMimeCommandExecutor>>,
     /// Counter at the actual managed runner call site, used by queue tests.
     #[cfg(test)]
-    test_runner_invocations: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    test_runner_invocations: Option<Arc<Atomic<usize>>>,
 }
 
 impl fmt::Debug for FfprobeCommandMediaStreamClassifier {
@@ -211,7 +213,7 @@ impl FfprobeCommandMediaStreamClassifier {
     }
 
     #[cfg(test)]
-    fn with_test_runner_invocations(mut self, runner_invocations: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+    fn with_test_runner_invocations(mut self, runner_invocations: Arc<Atomic<usize>>) -> Self {
         self.test_runner_invocations = Some(runner_invocations);
         self
     }
@@ -543,8 +545,7 @@ mod async_operation_tests {
     use std::sync::Arc;
     use std::sync::Condvar;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -678,7 +679,7 @@ mod async_operation_tests {
     fn test_ffprobe_command_dispatch_queue_full_after_staging_cleans_up_without_runner() {
         #[derive(Debug, Default)]
         struct StageThenRejectPort {
-            calls: AtomicUsize,
+            calls: Atomic<usize>,
             events: Mutex<Vec<&'static str>>,
         }
         impl MimeExecutionPort for StageThenRejectPort {
@@ -700,7 +701,7 @@ mod async_operation_tests {
                 &self,
                 job: Box<dyn FnOnce() + Send + 'static>,
             ) -> Result<(), crate::MimeExecutionDispatchFailure> {
-                let call = self.calls.fetch_add(1, Ordering::SeqCst);
+                let call = self.calls.seq_cst().fetch_add(1);
                 if call < 2 {
                     self.events
                         .lock()
@@ -723,7 +724,7 @@ mod async_operation_tests {
         let port = Arc::new(StageThenRejectPort::default());
         let services = Arc::new(MimeExecutionServices::new(manager, group.clone(), port.clone(), 128).unwrap());
         services.prepare().unwrap();
-        let runner_invocations = Arc::new(AtomicUsize::new(0));
+        let runner_invocations = Arc::new(Atomic::<usize>::new(0));
         let classifier = FfprobeCommandMediaStreamClassifier::from_mime_config(MimeConfig::default())
             .with_execution_services(Arc::clone(&services))
             .with_test_runner_invocations(Arc::clone(&runner_invocations));
@@ -751,7 +752,7 @@ mod async_operation_tests {
         assert_eq!("command_submit_rejected", port.events.lock().unwrap()[2]);
         assert_eq!(
             0,
-            runner_invocations.load(Ordering::SeqCst),
+            runner_invocations.load_seq_cst(),
             "managed runner must not be invoked"
         );
         let settlement = block_on(operation.wait_settlement());
@@ -761,7 +762,7 @@ mod async_operation_tests {
         );
         assert_eq!(
             3,
-            port.calls.load(Ordering::SeqCst),
+            port.calls.load_seq_cst(),
             "staging and rejected command dispatches"
         );
         assert!(port.events.lock().unwrap()[3..].contains(&"cleanup"));
@@ -792,7 +793,7 @@ mod async_operation_tests {
 
     #[derive(Debug, Default)]
     struct FakeCommandExecutor {
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
         path: Mutex<Option<PathBuf>>,
         staged_len: Mutex<Option<u64>>,
         blocker: Mutex<Option<PathBuf>>,
@@ -807,7 +808,7 @@ mod async_operation_tests {
             _command: ManagedMimeCommand,
             input: ResourceRef<StagedMimeInput>,
         ) -> MimeFuture<'a, MimeCommandOutput> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.seq_cst().fetch_add(1);
             let path = input.path().expect("staged path should be available");
             *self.staged_len.lock().unwrap() = fs::metadata(&path).ok().map(|metadata| metadata.len());
             if self.fail {
@@ -917,7 +918,7 @@ mod async_operation_tests {
                 if report.mime_type.as_deref() == Some("audio/x-vorbis+ogg")
                     && report.budget.staging_bytes == media.len() as u64
         ));
-        assert_eq!(executor.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(executor.calls.load_seq_cst(), 1);
         let shutdown = services.shutdown();
         let _ = block_on(shutdown.wait_services_settled()).unwrap();
         let _ = shutdown.stop_services().unwrap();
@@ -983,7 +984,7 @@ mod async_operation_tests {
             .unwrap_or_else(|_| panic!("second Ogg operation should be admitted"));
 
         gate.wait_for_arrivals(2);
-        assert_eq!(executor.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(executor.calls.load_seq_cst(), 2);
         gate.release();
         let first_report = block_on(first_operation.wait_outcome()).unwrap();
         let second_report = block_on(second_operation.wait_outcome()).unwrap();
@@ -1245,7 +1246,7 @@ mod async_operation_tests {
             block_on(operation.wait_outcome()).unwrap(),
             OperationOutcome::Succeeded(MediaStreamType::AudioOnly)
         ));
-        assert_eq!(command_executor.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(command_executor.calls.load_seq_cst(), 1);
         assert_eq!(*command_executor.staged_len.lock().unwrap(), Some(40 * 1024));
         let _settlement = block_on(operation.wait_settlement());
         assert_eq!(
@@ -1299,7 +1300,7 @@ mod async_operation_tests {
             block_on(operation.wait_outcome()).unwrap(),
             OperationOutcome::Failed(MimeError::InvalidOperationBudget)
         ));
-        assert_eq!(command_executor.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(command_executor.calls.load_seq_cst(), 0);
         let _settlement = block_on(operation.wait_settlement());
         let shutdown = services.shutdown();
         let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -1345,7 +1346,7 @@ mod async_operation_tests {
             block_on(operation.wait_outcome()).unwrap(),
             OperationOutcome::Failed(MimeError::BudgetExceeded { kind: "staging", .. })
         ));
-        assert_eq!(command_executor.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(command_executor.calls.load_seq_cst(), 0);
         let _settlement = block_on(operation.wait_settlement());
         let shutdown = services.shutdown();
         let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -1361,7 +1362,7 @@ mod async_operation_tests {
         services.prepare().unwrap();
         let gate = Arc::new(TestGate::default());
         let command_executor = Arc::new(FakeCommandExecutor {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             path: Mutex::new(None),
             staged_len: Mutex::new(None),
             blocker: Mutex::new(None),
@@ -1460,7 +1461,7 @@ mod async_operation_tests {
             OperationOutcome::Failed(MimeError::BudgetExceeded { kind: "staging", .. })
         ));
         assert_eq!(tree.remaining(), 0, "prior bytes and the sentinel share one read tree");
-        assert_eq!(command_executor.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(command_executor.calls.load_seq_cst(), 0);
         let _settlement = block_on(operation.wait_settlement());
         assert_eq!(services.staging_budget().used_bytes(), 0);
         let shutdown = services.shutdown();
@@ -1477,7 +1478,7 @@ mod async_operation_tests {
         let services = Arc::new(MimeExecutionServices::new(manager.clone(), group, Arc::new(InlinePort), 64).unwrap());
         services.prepare().unwrap();
         let command_executor = Arc::new(FakeCommandExecutor {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             path: Mutex::new(None),
             staged_len: Mutex::new(None),
             blocker: Mutex::new(None),

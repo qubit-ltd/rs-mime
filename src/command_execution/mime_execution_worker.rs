@@ -240,8 +240,8 @@ fn take_abandoned<T, Run, Abandon>(state: &mut GuardState<T, Run, Abandon>) -> O
 mod guarded_dispatch_tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+
+    use qubit_atomic::Atomic;
 
     use super::DispatchLease;
     use super::GuardState;
@@ -309,7 +309,7 @@ mod guarded_dispatch_tests {
     #[test]
     fn test_accepted_job_destroyed_before_return_publishes_one_terminal_action() {
         let worker = MimeExecutionWorker::new(Arc::new(PortMode::DropBeforeReturn));
-        let abandoned = Arc::new(AtomicUsize::new(0));
+        let abandoned = Arc::new(Atomic::<usize>::new(0));
         let observed = Arc::clone(&abandoned);
         assert!(
             worker
@@ -318,57 +318,57 @@ mod guarded_dispatch_tests {
                     |_| {},
                     move |value| {
                         assert_eq!(7, value);
-                        observed.fetch_add(1, Ordering::SeqCst);
+                        observed.seq_cst().fetch_add(1);
                     }
                 )
                 .is_ok()
         );
-        assert_eq!(1, abandoned.load(Ordering::SeqCst));
+        assert_eq!(1, abandoned.load_seq_cst());
     }
 
     #[test]
     fn test_accepted_job_destroyed_after_return_publishes_one_terminal_action() {
         let slot = Arc::new(Mutex::new(None));
         let worker = MimeExecutionWorker::new(Arc::new(PortMode::Store(Arc::clone(&slot))));
-        let abandoned = Arc::new(AtomicUsize::new(0));
+        let abandoned = Arc::new(Atomic::<usize>::new(0));
         let observed = Arc::clone(&abandoned);
         worker
             .try_dispatch_guarded(
                 11,
                 |_| {},
                 move |_| {
-                    observed.fetch_add(1, Ordering::SeqCst);
+                    observed.seq_cst().fetch_add(1);
                 },
             )
             .unwrap();
         drop(slot.lock().unwrap().take());
-        assert_eq!(1, abandoned.load(Ordering::SeqCst));
+        assert_eq!(1, abandoned.load_seq_cst());
     }
 
     #[test]
     fn test_synchronous_rejection_returns_payload_without_abandonment() {
         let worker = MimeExecutionWorker::new(Arc::new(PortMode::Reject));
-        let abandoned = Arc::new(AtomicUsize::new(0));
+        let abandoned = Arc::new(Atomic::<usize>::new(0));
         let observed = Arc::clone(&abandoned);
         let (kind, payload) = worker
             .try_dispatch_guarded(
                 19,
                 |_| {},
                 move |_| {
-                    observed.fetch_add(1, Ordering::SeqCst);
+                    observed.seq_cst().fetch_add(1);
                 },
             )
             .unwrap_err();
         assert_eq!(MimeExecutionDispatchFailureKind::QueueFull, kind);
         assert_eq!(19, payload);
-        assert_eq!(0, abandoned.load(Ordering::SeqCst));
+        assert_eq!(0, abandoned.load_seq_cst());
     }
 
     #[test]
     fn test_synchronous_execution_runs_instead_of_publishing_abandonment() {
         let worker = MimeExecutionWorker::new(Arc::new(PortMode::RunBeforeReturn));
-        let ran = Arc::new(AtomicUsize::new(0));
-        let abandoned = Arc::new(AtomicUsize::new(0));
+        let ran = Arc::new(Atomic::<usize>::new(0));
+        let abandoned = Arc::new(Atomic::<usize>::new(0));
         let ran_job = Arc::clone(&ran);
         let abandoned_job = Arc::clone(&abandoned);
         worker
@@ -376,20 +376,20 @@ mod guarded_dispatch_tests {
                 23,
                 move |value| {
                     assert_eq!(23, value);
-                    ran_job.fetch_add(1, Ordering::SeqCst);
+                    ran_job.seq_cst().fetch_add(1);
                 },
                 move |_| {
-                    abandoned_job.fetch_add(1, Ordering::SeqCst);
+                    abandoned_job.seq_cst().fetch_add(1);
                 },
             )
             .unwrap();
-        assert_eq!(1, ran.load(Ordering::SeqCst));
-        assert_eq!(0, abandoned.load(Ordering::SeqCst));
+        assert_eq!(1, ran.load_seq_cst());
+        assert_eq!(0, abandoned.load_seq_cst());
     }
 
     #[test]
     fn test_poisoned_dispatch_state_still_publishes_accepted_abandonment() {
-        let abandoned = Arc::new(AtomicUsize::new(0));
+        let abandoned = Arc::new(Atomic::<usize>::new(0));
         let observed = Arc::clone(&abandoned);
         let state = Arc::new(Mutex::new(GuardState {
             accepted: true,
@@ -400,7 +400,7 @@ mod guarded_dispatch_tests {
             run: Some(|_: i32| {}),
             abandon: Some(move |value| {
                 assert_eq!(29, value);
-                observed.fetch_add(1, Ordering::SeqCst);
+                observed.seq_cst().fetch_add(1);
             }),
         }));
         let lease = DispatchLease {
@@ -414,6 +414,6 @@ mod guarded_dispatch_tests {
 
         drop(lease);
 
-        assert_eq!(1, abandoned.load(Ordering::SeqCst));
+        assert_eq!(1, abandoned.load_seq_cst());
     }
 }

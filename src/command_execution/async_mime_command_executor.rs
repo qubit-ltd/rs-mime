@@ -44,19 +44,19 @@ pub(crate) trait AsyncMimeCommandExecutor: Send + Sync {
 mod tests {
     use std::sync::Arc;
     use std::sync::Barrier;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::Atomic;
+
     use crate::command_execution::internal::PollSignal;
 
-    struct CountWake(AtomicUsize);
+    struct CountWake(Atomic<usize>);
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -71,7 +71,7 @@ mod tests {
                 publisher_gate.wait();
                 to_publish.publish(7_u8);
             });
-            let wake = Arc::new(CountWake(AtomicUsize::new(0)));
+            let wake = Arc::new(CountWake(Atomic::<usize>::new(0)));
             let waker = Waker::from(Arc::clone(&wake));
             let mut context = Context::from_waker(&waker);
             gate.wait();
@@ -81,7 +81,7 @@ mod tests {
                 Poll::Ready(7) => {}
                 Poll::Pending => {
                     assert!(
-                        wake.0.load(Ordering::SeqCst) > 0,
+                        wake.0.load_seq_cst() > 0,
                         "publisher must wake a registered poller"
                     );
                     assert!(matches!(signal.poll_clone(&mut context), Poll::Ready(7)));
@@ -94,14 +94,14 @@ mod tests {
     #[test]
     fn test_poll_signal_outcome_can_be_taken_once() {
         let signal = Arc::new(PollSignal::new());
-        let wake_probe = Arc::new(CountWake(AtomicUsize::new(0)));
+        let wake_probe = Arc::new(CountWake(Atomic::<usize>::new(0)));
         let wake = Waker::from(Arc::clone(&wake_probe));
         let mut context = Context::from_waker(&wake);
         assert!(matches!(signal.poll_take(&mut context), Poll::Pending));
         let publisher_signal = Arc::clone(&signal);
         let publisher = std::thread::spawn(move || publisher_signal.publish("outcome"));
         publisher.join().unwrap();
-        assert!(wake_probe.0.load(Ordering::SeqCst) > 0);
+        assert!(wake_probe.0.load_seq_cst() > 0);
         assert!(matches!(signal.poll_take(&mut context), Poll::Ready("outcome")));
         assert!(matches!(signal.poll_take(&mut context), Poll::Pending));
     }
