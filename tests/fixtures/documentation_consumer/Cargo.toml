@@ -36,6 +36,10 @@ branch = "dev-starfish"
 git = "https://github.com/qubit-ltd/rs-datatype.git"
 branch = "dev-starfish"
 
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-local-files"]
+git = "https://github.com/qubit-ltd/rs-local-files.git"
+branch = "dev-starfish"
+
 [workspace]
 
 [patch.crates-io]
