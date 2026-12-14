@@ -1773,7 +1773,7 @@ fn test_operation_provider_uses_candidate_position_for_rank_conflicts_and_ties()
                 &qubit_spi::ProviderSelection::named("ordered-candidates").unwrap(),
             )
             .unwrap();
-        let operation = runtime
+        let mut operation = runtime
             .try_submit_detection(
                 OwnedMimeInput::bytes(Arc::from(b"x".as_slice()), InputExtent::Complete),
                 MimeOperationOptions::default(),
