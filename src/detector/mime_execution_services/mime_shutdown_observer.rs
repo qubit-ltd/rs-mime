@@ -269,9 +269,6 @@ mod tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -307,13 +304,13 @@ mod tests {
     /// port.
     struct CountingExecutionPort {
         worker_port: Arc<FixedMimeExecutionPort>,
-        shutdown_calls: Arc<AtomicUsize>,
+        shutdown_calls: Arc<Atomic<usize>>,
     }
 
     /// Runs a deterministic submission attempt just before stopping the worker.
     struct LateSubmissionExecutionPort {
         worker_port: Arc<FixedMimeExecutionPort>,
-        shutdown_calls: Arc<AtomicUsize>,
+        shutdown_calls: Arc<Atomic<usize>>,
         before_shutdown: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
@@ -325,7 +322,7 @@ mod tests {
     struct ControlledPrepareExecutionPort {
         worker_port: Arc<FixedMimeExecutionPort>,
         during_prepare: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-        shutdown_calls: Arc<AtomicUsize>,
+        shutdown_calls: Arc<Atomic<usize>>,
         prepare_error: Atomic<bool>,
     }
 
@@ -359,7 +356,7 @@ mod tests {
             {
                 before_shutdown();
             }
-            self.shutdown_calls.fetch_add(1, Ordering::SeqCst);
+            self.shutdown_calls.seq_cst().fetch_add(1);
             self.worker_port.shutdown()
         }
     }
@@ -407,7 +404,7 @@ mod tests {
         }
 
         fn shutdown(&self) -> Result<(), MimeError> {
-            self.shutdown_calls.fetch_add(1, Ordering::SeqCst);
+            self.shutdown_calls.seq_cst().fetch_add(1);
             self.worker_port.shutdown()
         }
     }
@@ -451,7 +448,7 @@ mod tests {
         }
 
         fn shutdown(&self) -> Result<(), MimeError> {
-            self.shutdown_calls.fetch_add(1, Ordering::SeqCst);
+            self.shutdown_calls.seq_cst().fetch_add(1);
             self.worker_port.shutdown()
         }
     }
@@ -461,7 +458,7 @@ mod tests {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 1));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(LateSubmissionExecutionPort {
             worker_port,
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -516,7 +513,7 @@ mod tests {
         ));
         assert!(input_returned);
         assert!(matches!(reentrant_stop, Err(MimeError::OperationShutdownPending)));
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
         assert_eq!(original.as_ref(), b"shutdown callback input");
     }
 
@@ -576,7 +573,7 @@ mod tests {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 1));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(CountingExecutionPort {
             worker_port,
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -613,9 +610,9 @@ mod tests {
         let stopped = shutdown.stop_services().unwrap();
         assert!(stopped.services_stopped);
         assert!(stopped.group.is_some());
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
         let _ = shutdown.stop_services().unwrap();
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
         assert!(cloned_observer.snapshot().services_stopped);
         assert!(cloned_observer.stop_services().unwrap().services_stopped);
 
@@ -630,7 +627,7 @@ mod tests {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 1));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(CountingExecutionPort {
             worker_port,
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -657,7 +654,7 @@ mod tests {
         assert!(!services.is_prepared());
         assert!(!services.accepts_children());
         assert_eq!(MimeServiceLifecycle::Stopped, services.lifecycle());
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[test]
@@ -666,7 +663,7 @@ mod tests {
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(ControlledPrepareExecutionPort {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(None),
@@ -693,7 +690,7 @@ mod tests {
             shutdown.stop_services(),
             Err(MimeError::OperationShutdownPending)
         ));
-        assert_eq!(0, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(0, shutdown_calls.load_seq_cst());
 
         release_tx.send(()).unwrap();
         prepare_thread.join().unwrap().unwrap();
@@ -705,7 +702,7 @@ mod tests {
         ));
         let _ = block_on(shutdown.wait_services_settled()).unwrap();
         assert!(shutdown.stop_services().unwrap().services_stopped);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[test]
@@ -714,7 +711,7 @@ mod tests {
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let execution = Arc::new(CountingExecutionPort {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
-            shutdown_calls: Arc::new(AtomicUsize::new(0)),
+            shutdown_calls: Arc::new(Atomic::<usize>::new(0)),
         });
         let services = MimeExecutionServices::new(manager, group, execution, 16).unwrap();
 
@@ -731,7 +728,7 @@ mod tests {
     fn test_shutdown_panic_releases_stop_claim_for_retry() {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(LateSubmissionExecutionPort {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -749,7 +746,7 @@ mod tests {
             .is_err()
         );
         assert!(shutdown.stop_services().unwrap().services_stopped);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[test]
@@ -758,7 +755,7 @@ mod tests {
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(LateSubmissionExecutionPort {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -780,7 +777,7 @@ mod tests {
         ));
         release_tx.send(()).unwrap();
         assert!(first.join().unwrap().unwrap().services_stopped);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[test]
@@ -790,7 +787,7 @@ mod tests {
         let execution = Arc::new(ControlledPrepareExecutionPort {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(Some(Box::new(|| panic!("first prepare panics")))),
-            shutdown_calls: Arc::new(AtomicUsize::new(0)),
+            shutdown_calls: Arc::new(Atomic::<usize>::new(0)),
             prepare_error: Atomic::new(false),
         });
         let services = MimeExecutionServices::new(manager, group, execution, 16).unwrap();
@@ -808,7 +805,7 @@ mod tests {
         let execution = Arc::new(ControlledPrepareExecutionPort {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(None),
-            shutdown_calls: Arc::new(AtomicUsize::new(0)),
+            shutdown_calls: Arc::new(Atomic::<usize>::new(0)),
             prepare_error: Atomic::new(true),
         });
         let services =
@@ -835,7 +832,7 @@ mod tests {
         let execution = Arc::new(ControlledPrepareExecutionPort {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(None),
-            shutdown_calls: Arc::new(AtomicUsize::new(0)),
+            shutdown_calls: Arc::new(Atomic::<usize>::new(0)),
             prepare_error: Atomic::new(false),
         });
         let services =
@@ -860,7 +857,7 @@ mod tests {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 1));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(CountingExecutionPort {
             worker_port,
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -898,14 +895,14 @@ mod tests {
         let group_report = block_on(group_shutdown).unwrap();
         assert_eq!(0, group_report.snapshot.active_operations);
         assert_eq!(0, group_report.snapshot.queued_operations);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[test]
     fn test_settled_tracked_observer_does_not_mask_active_direct_group_scope() {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 2 }).unwrap();
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let services = MimeExecutionServices::new(
             manager,
             group.clone(),
@@ -951,18 +948,18 @@ mod tests {
         drop(direct_parent);
 
         assert!(matches!(first_stop, Err(MimeError::OperationShutdownPending)));
-        assert_eq!(0, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(0, shutdown_calls.load_seq_cst());
         assert!(shutdown.stop_services().unwrap().services_stopped);
         let report = block_on(shutdown.wait_group_shutdown()).unwrap();
         assert_eq!(0, report.snapshot.active_operations);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[test]
     fn test_shutdown_gate_waits_for_direct_group_operation_before_stopping_workers() {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let services = MimeExecutionServices::new(
             manager,
             group.clone(),
@@ -991,13 +988,13 @@ mod tests {
             shutdown.stop_services(),
             Err(MimeError::OperationShutdownPending)
         ));
-        assert_eq!(0, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(0, shutdown_calls.load_seq_cst());
 
         release_tx.send(()).unwrap();
         let _ = block_on(operation.wait_outcome()).unwrap();
         block_on(operation.wait_settlement());
         assert!(shutdown.stop_services().unwrap().services_stopped);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[test]
@@ -1005,7 +1002,7 @@ mod tests {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 2 }).unwrap();
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 2));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(CountingExecutionPort {
             worker_port,
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -1052,7 +1049,7 @@ mod tests {
         let report = block_on(group_shutdown).unwrap();
         assert_eq!(0, report.snapshot.active_operations);
         assert_eq!(0, report.snapshot.queued_operations);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
     }
 
     #[cfg(unix)]
@@ -1061,7 +1058,7 @@ mod tests {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 2 }).unwrap();
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 2));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(CountingExecutionPort {
             worker_port: Arc::clone(&worker_port),
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -1119,7 +1116,7 @@ mod tests {
             shutdown.stop_services(),
             Err(MimeError::OperationShutdownPending)
         ));
-        assert_eq!(0, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(0, shutdown_calls.load_seq_cst());
 
         release_parent_tx.send(()).unwrap();
         assert!(matches!(
@@ -1141,7 +1138,7 @@ mod tests {
             shutdown.stop_services(),
             Err(MimeError::OperationShutdownPending)
         ));
-        assert_eq!(0, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(0, shutdown_calls.load_seq_cst());
 
         fs::remove_file(blocker).unwrap();
         let recovery = recoveries[0].clone();
@@ -1152,7 +1149,7 @@ mod tests {
         assert_eq!(0, shutdown.snapshot().unresolved_recoveries);
 
         assert!(shutdown.stop_services().unwrap().services_stopped);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
         let report = block_on(shutdown.wait_group_shutdown()).unwrap();
         assert_eq!(0, report.snapshot.active_operations);
         assert_eq!(0, report.snapshot.queued_operations);
@@ -1180,9 +1177,9 @@ mod tests {
         let external_group_view = external_parent_manager.with_group(&group).unwrap();
 
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 4));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
-        let late_submission_rejected = Arc::new(AtomicBool::new(false));
-        let worker_available_before_shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
+        let late_submission_rejected = Arc::new(Atomic::<bool>::new(false));
+        let worker_available_before_shutdown = Arc::new(Atomic::<bool>::new(false));
         let late_group_view = external_group_view.clone();
         let late_worker_port = Arc::clone(&worker_port);
         let late_submission_rejected_in_hook = Arc::clone(&late_submission_rejected);
@@ -1201,7 +1198,7 @@ mod tests {
                     Err(error) => error,
                 };
                 assert_eq!(AdmissionError::Closed, error.reason());
-                late_submission_rejected_in_hook.store(true, Ordering::SeqCst);
+                late_submission_rejected_in_hook.store_seq_cst(true);
 
                 let (job_done_tx, job_done_rx) = mpsc::channel();
                 assert!(
@@ -1212,7 +1209,7 @@ mod tests {
                 job_done_rx
                     .recv_timeout(std::time::Duration::from_secs(2))
                     .expect("worker must still run until after late admission is rejected");
-                worker_available_in_hook.store(true, Ordering::SeqCst);
+                worker_available_in_hook.store_seq_cst(true);
             }))),
         });
         let services = MimeExecutionServices::new(manager, group.clone(), execution, 1024).unwrap();
@@ -1263,8 +1260,8 @@ mod tests {
             matches!(stopped, Err(MimeError::OperationShutdownPending)),
             "MIME workers must stay available while cleanup recovery is unresolved"
         );
-        assert_eq!(shutdown_calls.load(Ordering::SeqCst), 0);
-        assert!(!late_submission_rejected.load(Ordering::SeqCst));
+        assert_eq!(shutdown_calls.load_seq_cst(), 0);
+        assert!(!late_submission_rejected.load_seq_cst());
 
         fs::remove_file(blocker).unwrap();
         let recovery = settlement.recoveries[0].clone();
@@ -1276,9 +1273,9 @@ mod tests {
         assert_eq!(shutdown.snapshot().unresolved_recoveries, 0);
 
         let _ = shutdown.stop_services().unwrap();
-        assert_eq!(shutdown_calls.load(Ordering::SeqCst), 1);
-        assert!(late_submission_rejected.load(Ordering::SeqCst));
-        assert!(worker_available_before_shutdown.load(Ordering::SeqCst));
+        assert_eq!(shutdown_calls.load_seq_cst(), 1);
+        assert!(late_submission_rejected.load_seq_cst());
+        assert!(worker_available_before_shutdown.load_seq_cst());
         assert!(matches!(
             block_on(later_operation.wait_outcome()).unwrap(),
             OperationOutcome::Succeeded(1)
@@ -1297,7 +1294,7 @@ mod tests {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 2 }).unwrap();
         let worker_port = Arc::new(FixedMimeExecutionPort::new(1, 2));
-        let shutdown_calls = Arc::new(AtomicUsize::new(0));
+        let shutdown_calls = Arc::new(Atomic::<usize>::new(0));
         let execution = Arc::new(CountingExecutionPort {
             worker_port: Arc::clone(&worker_port),
             shutdown_calls: Arc::clone(&shutdown_calls),
@@ -1347,7 +1344,7 @@ mod tests {
             shutdown.stop_services(),
             Err(MimeError::OperationShutdownPending)
         ));
-        assert_eq!(0, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(0, shutdown_calls.load_seq_cst());
 
         drop(operation);
         let settled = block_on(shutdown.wait_services_settled()).unwrap();
@@ -1369,7 +1366,7 @@ mod tests {
             shutdown.snapshot().group.is_some(),
             "the Drain handle must be published before unresolved recovery returns pending"
         );
-        assert_eq!(0, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(0, shutdown_calls.load_seq_cst());
 
         let blocker = blocker_path.lock().unwrap().take().expect("recovery blocker path");
         fs::remove_file(blocker).unwrap();
@@ -1379,7 +1376,7 @@ mod tests {
         assert_eq!(0, shutdown.snapshot().unresolved_recoveries);
 
         assert!(shutdown.stop_services().unwrap().services_stopped);
-        assert_eq!(1, shutdown_calls.load(Ordering::SeqCst));
+        assert_eq!(1, shutdown_calls.load_seq_cst());
         let report = block_on(shutdown.wait_group_shutdown()).unwrap();
         assert_eq!(0, report.snapshot.active_operations);
         assert_eq!(0, report.snapshot.queued_operations);
