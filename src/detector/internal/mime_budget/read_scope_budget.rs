@@ -6,9 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
 
 use super::ScopeCounters;
 
@@ -20,7 +20,7 @@ pub(super) struct ReadScopeBudget {
     /// Committed and in-flight byte totals for this scope.
     pub(super) counters: Mutex<ScopeCounters>,
     /// Bytes committed by reads initiated in this exact operation scope.
-    pub(super) local_consumed: AtomicU64,
+    pub(super) local_consumed: Atomic<u64>,
     /// Parent scope charged for reads performed by this scope.
     pub(super) parent: Option<Arc<ReadScopeBudget>>,
 }

@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::fmt;
 use std::mem::take;
 use std::ptr::eq;
@@ -13,9 +14,6 @@ use std::ptr::from_ref;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use qubit_operation::OperationId;
 use qubit_operation::OperationResourceAuthority;
@@ -44,7 +42,7 @@ pub(crate) struct ReadTreeContext {
     /// Operation whose resource scope owns the shared tree anchor.
     authority_operation: Option<OperationId>,
     /// Whether the shared root already owns an operation resource anchor.
-    anchored: Arc<AtomicBool>,
+    anchored: Arc<Atomic<bool>>,
     /// Operation IDs that must be unregistered when this context is dropped.
     registrations: Mutex<Vec<Registration>>,
 }
@@ -78,13 +76,13 @@ impl ReadTreeContext {
             scope: Arc::new(ReadScopeBudget {
                 limit,
                 counters: Mutex::new(ScopeCounters::default()),
-                local_consumed: AtomicU64::new(0),
+                local_consumed: Atomic::<u64>::new(0),
                 parent: None,
             }),
             parent: None,
             resource_authority: None,
             authority_operation: None,
-            anchored: Arc::new(AtomicBool::new(true)),
+            anchored: Arc::new(Atomic::<bool>::new(true)),
             registrations: Mutex::new(Vec::new()),
         })
     }
@@ -106,13 +104,13 @@ impl ReadTreeContext {
             scope: Arc::new(ReadScopeBudget {
                 limit,
                 counters: Mutex::new(ScopeCounters::default()),
-                local_consumed: AtomicU64::new(0),
+                local_consumed: Atomic::<u64>::new(0),
                 parent: None,
             }),
             parent: None,
             resource_authority: Some(authority),
             authority_operation: Some(operation),
-            anchored: Arc::new(AtomicBool::new(false)),
+            anchored: Arc::new(Atomic::<bool>::new(false)),
             registrations: Mutex::new(Vec::new()),
         })
     }
@@ -141,12 +139,12 @@ impl ReadTreeContext {
 
     /// Reports whether the shared root is already anchored to an operation.
     pub(crate) fn is_anchored(&self) -> bool {
-        self.anchored.load(Ordering::Acquire)
+        self.anchored.load()
     }
 
     /// Marks the shared root as anchored after the resource commit succeeds.
     pub(crate) fn mark_anchored(&self) {
-        self.anchored.store(true, Ordering::Release);
+        self.anchored.store(true);
     }
 
     /// Selects the shared-tree limit while no read has yet been reserved.
@@ -172,7 +170,7 @@ impl ReadTreeContext {
             scope: Arc::new(ReadScopeBudget {
                 limit: limit.min(self.scope.limit),
                 counters: Mutex::new(ScopeCounters::default()),
-                local_consumed: AtomicU64::new(0),
+                local_consumed: Atomic::<u64>::new(0),
                 parent: Some(Arc::clone(&self.scope)),
             }),
             parent: Some(Arc::clone(self)),
@@ -233,7 +231,7 @@ impl ReadTreeContext {
     #[must_use]
     #[inline]
     pub(crate) fn bytes_read(&self) -> u64 {
-        self.scope.local_consumed.load(Ordering::Acquire)
+        self.scope.local_consumed.load()
     }
 
     /// Reserves read capacity across the root tree and every ancestor scope.

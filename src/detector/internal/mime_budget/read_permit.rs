@@ -6,8 +6,8 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::RmwOrder;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use super::ReadScopeBudget;
 use super::ReadTreeBudget;
@@ -46,7 +46,7 @@ impl ReadPermit {
             counters.reserved -= self.reserved;
             counters.consumed += actual;
         }
-        self.scopes[0].local_consumed.fetch_add(actual, Ordering::AcqRel);
+        self.scopes[0].local_consumed.rmw(RmwOrder::AcqRel).fetch_add(actual);
         self.committed = true;
         actual
     }

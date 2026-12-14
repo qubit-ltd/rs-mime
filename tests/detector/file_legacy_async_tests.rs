@@ -9,7 +9,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -66,8 +65,8 @@ fn test_file_legacy_async_content_rejects_before_provider_io() {
         let error = block_on(detector.detect_async_path(&fs, &path, 32, MimeDetectionPolicy::VerifyContent))
             .expect_err("file detector has no legacy async content hook");
         assert!(matches!(error, MimeError::AsyncUnsupported));
-        assert_eq!(0, opens.load(Ordering::Relaxed));
-        assert_eq!(0, reads.load(Ordering::Relaxed));
+        assert_eq!(0, opens.load_relaxed());
+        assert_eq!(0, reads.load_relaxed());
     }
 }
 
@@ -84,16 +83,16 @@ fn test_file_legacy_async_filename_shortcut_and_default_provider_hook_capability
         block_on(detector.detect_async_path(&fs, &path, 32, MimeDetectionPolicy::PreferFilename))
             .expect("unique filename should short-circuit"),
     );
-    assert_eq!(0, opens.load(Ordering::Relaxed));
-    assert_eq!(0, reads.load(Ordering::Relaxed));
+    assert_eq!(0, opens.load_relaxed());
+    assert_eq!(0, reads.load_relaxed());
 
     let error = block_on(MimeDetectorBackend::guess_from_async_provider_path(
         &detector, &fs, &path, 32,
     ))
     .expect_err("default low-level hook should respect the capability");
     assert!(matches!(error, MimeError::AsyncUnsupported));
-    assert_eq!(0, opens.load(Ordering::Relaxed));
-    assert_eq!(0, reads.load(Ordering::Relaxed));
+    assert_eq!(0, opens.load_relaxed());
+    assert_eq!(0, reads.load_relaxed());
 }
 
 #[derive(Debug)]
@@ -132,6 +131,6 @@ fn test_default_provider_hook_preserves_complete_content_error_before_io() {
     ))
     .expect_err("complete input is rejected by the default bounded hook");
     assert!(matches!(error, MimeError::CompleteContentRequired));
-    assert_eq!(0, opens.load(Ordering::Relaxed));
-    assert_eq!(0, reads.load(Ordering::Relaxed));
+    assert_eq!(0, opens.load_relaxed());
+    assert_eq!(0, reads.load_relaxed());
 }

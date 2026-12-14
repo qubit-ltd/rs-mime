@@ -507,10 +507,9 @@ async fn detect_inner(request: MimeSubmission) -> MimeResult<MimeDetectionReport
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use super::ProviderReadPlan;
     use super::cell;
@@ -534,24 +533,24 @@ mod tests {
 
     #[derive(Debug, Default)]
     struct CapabilityHooks {
-        requirement: AtomicUsize,
-        random_access: AtomicUsize,
-        managed: AtomicUsize,
+        requirement: Atomic<usize>,
+        random_access: Atomic<usize>,
+        managed: Atomic<usize>,
     }
 
     impl AsyncMimeDetectorBackend for CapabilityHooks {
         fn content_requirement(&self) -> ContentRequirement {
-            self.requirement.fetch_add(1, Ordering::SeqCst);
+            self.requirement.seq_cst().fetch_add(1);
             ContentRequirement::Complete
         }
 
         fn random_access_capability(&self) -> RandomAccessCapability {
-            self.random_access.fetch_add(1, Ordering::SeqCst);
+            self.random_access.seq_cst().fetch_add(1);
             RandomAccessCapability::Unsupported
         }
 
         fn uses_managed_provider_reads(&self) -> bool {
-            self.managed.fetch_add(1, Ordering::SeqCst);
+            self.managed.seq_cst().fetch_add(1);
             false
         }
 
@@ -600,9 +599,9 @@ mod tests {
         let backend = CapabilityHooks::default();
         let plan = ProviderReadPlan::capture(&backend, false);
 
-        assert_eq!(1, backend.requirement.load(Ordering::SeqCst));
-        assert_eq!(1, backend.random_access.load(Ordering::SeqCst));
-        assert_eq!(1, backend.managed.load(Ordering::SeqCst));
+        assert_eq!(1, backend.requirement.load_seq_cst());
+        assert_eq!(1, backend.random_access.load_seq_cst());
+        assert_eq!(1, backend.managed.load_seq_cst());
         assert!(plan.managed_provider_reads);
         assert_eq!(ContentRequirement::Complete, plan.requirement);
     }

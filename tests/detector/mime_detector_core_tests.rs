@@ -6,12 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::io::Cursor;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_config::Config;
 use qubit_mime::CONFIG_MEDIA_STREAM_CLASSIFIER_DEFAULT;
@@ -40,7 +39,7 @@ struct FailingClassifier;
 
 #[derive(Debug)]
 struct CountingClassifier {
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
     stream_type: MediaStreamType,
 }
 
@@ -79,12 +78,12 @@ impl MediaStreamClassifier for FailingClassifier {
 
 impl MediaStreamClassifier for CountingClassifier {
     fn classify_file(&self, _file: &Path) -> Result<MediaStreamType, MimeError> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.calls.relaxed().fetch_add(1);
         Ok(self.stream_type)
     }
 
     fn classify_reader(&self, _reader: &mut dyn Read) -> Result<MediaStreamType, MimeError> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.calls.relaxed().fetch_add(1);
         Ok(self.stream_type)
     }
 }
@@ -716,7 +715,7 @@ fn test_refine_mapping_keeps_unique_pairs_and_filename_resolution() {
 
 #[test]
 fn test_refine_without_filename_uses_all_consistent_mappings_and_counts_calls() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let mut detector = MimeDetectorCore::new(create_precise_config(
         true,
         "webm",
@@ -733,7 +732,7 @@ fn test_refine_without_filename_uses_all_consistent_mappings_and_counts_calls() 
             .refine_detected_mime_type("video/webm", Some("sample.webm"), DetectionSource::Content(b"data"))
             .expect("enabled named webm should refine")
     );
-    assert_eq!(1, calls.load(Ordering::Relaxed));
+    assert_eq!(1, calls.load_relaxed());
 
     assert_eq!(
         "video/ogg",
@@ -741,7 +740,7 @@ fn test_refine_without_filename_uses_all_consistent_mappings_and_counts_calls() 
             .refine_detected_mime_type("video/ogg", Some("sample.ogg"), DetectionSource::Content(b"data"))
             .expect("disabled named ogg should preserve MIME")
     );
-    assert_eq!(1, calls.load(Ordering::Relaxed));
+    assert_eq!(1, calls.load_relaxed());
 
     for filename in [None, Some("sample")] {
         assert_eq!(
@@ -751,7 +750,7 @@ fn test_refine_without_filename_uses_all_consistent_mappings_and_counts_calls() 
                 .expect("unnamed or extensionless input should resolve by MIME mapping")
         );
     }
-    assert_eq!(3, calls.load(Ordering::Relaxed));
+    assert_eq!(3, calls.load_relaxed());
 }
 
 #[test]
@@ -762,7 +761,7 @@ fn test_filename_hint_ignores_dots_in_cross_platform_directories() {
         r"C:\cache.v1\clip",
         r"C:\cache.v1/sub.dir\clip",
     ] {
-        let calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(Atomic::<usize>::new(0));
         let mut core = MimeDetectorCore::new(create_precise_config(true, "webm", "webm:video/webm,audio/webm"));
         core.set_media_stream_classifier(Some(Arc::new(CountingClassifier {
             calls: Arc::clone(&calls),
@@ -772,14 +771,14 @@ fn test_filename_hint_ignores_dots_in_cross_platform_directories() {
             .refine_detected_mime_type("video/webm", Some(filename), DetectionSource::Content(b"media"))
             .unwrap();
         assert_eq!("audio/webm", mime, "filename={filename}");
-        assert_eq!(1, calls.load(Ordering::Relaxed), "filename={filename}");
+        assert_eq!(1, calls.load_relaxed(), "filename={filename}");
     }
 }
 
 #[test]
 fn test_filename_hint_extension_matrix() {
     let refine_with = |filename: &str, patterns: &str, mapping: &str| {
-        let calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(Atomic::<usize>::new(0));
         let mut core = MimeDetectorCore::new(create_precise_config(true, patterns, mapping));
         core.set_media_stream_classifier(Some(Arc::new(CountingClassifier {
             calls: Arc::clone(&calls),
@@ -788,7 +787,7 @@ fn test_filename_hint_extension_matrix() {
         let mime = core
             .refine_detected_mime_type("video/webm", Some(filename), DetectionSource::Content(b"media"))
             .unwrap();
-        (mime, calls.load(Ordering::Relaxed))
+        (mime, calls.load_relaxed())
     };
 
     assert_eq!(
@@ -819,7 +818,7 @@ fn test_filename_hint_extension_matrix() {
 #[test]
 fn test_refine_without_filename_ignores_pattern_set_for_consistent_mappings() {
     for (patterns, expected) in [("", "audio/webm"), ("webm", "audio/webm")] {
-        let calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(Atomic::<usize>::new(0));
         let mut detector = MimeDetectorCore::new(create_precise_config(true, patterns, "webm:video/webm,audio/webm"));
         detector.set_media_stream_classifier(Some(Arc::new(CountingClassifier {
             calls: Arc::clone(&calls),
@@ -832,13 +831,13 @@ fn test_refine_without_filename_ignores_pattern_set_for_consistent_mappings() {
                 .refine_detected_mime_type("video/webm", None, DetectionSource::Content(b"data"))
                 .expect("consistent MIME mappings refine without a filename")
         );
-        assert_eq!(1, calls.load(Ordering::Relaxed));
+        assert_eq!(1, calls.load_relaxed());
     }
 }
 
 #[test]
 fn test_refine_without_filename_unenabled_conflict_still_blocks_mapping() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let mut detector = MimeDetectorCore::new(create_precise_config(
         true,
         "webm",
@@ -855,7 +854,7 @@ fn test_refine_without_filename_unenabled_conflict_still_blocks_mapping() {
             .refine_detected_mime_type("video/webm", None, DetectionSource::Content(b"data"))
             .expect("conflicting MIME mappings should preserve the original")
     );
-    assert_eq!(0, calls.load(Ordering::Relaxed));
+    assert_eq!(0, calls.load_relaxed());
 
     assert_eq!(
         "audio/webm",
@@ -863,7 +862,7 @@ fn test_refine_without_filename_unenabled_conflict_still_blocks_mapping() {
             .refine_detected_mime_type("video/webm", Some("sample.webm"), DetectionSource::Content(b"data"))
             .expect("explicit enabled filename should select its mapping")
     );
-    assert_eq!(1, calls.load(Ordering::Relaxed));
+    assert_eq!(1, calls.load_relaxed());
 
     assert_eq!(
         "video/webm",
@@ -871,7 +870,7 @@ fn test_refine_without_filename_unenabled_conflict_still_blocks_mapping() {
             .refine_detected_mime_type("video/webm", Some("sample.alt"), DetectionSource::Content(b"data"))
             .expect("disabled extension should preserve MIME")
     );
-    assert_eq!(1, calls.load(Ordering::Relaxed));
+    assert_eq!(1, calls.load_relaxed());
 }
 
 #[test]
@@ -880,7 +879,7 @@ fn test_refine_without_filename_handles_same_and_different_enabled_pairs() {
         ("webm:video/webm,audio/webm;ogg:video/webm,audio/webm", "audio/webm", 1),
         ("webm:video/webm,audio/webm;ogg:video/webm,audio/ogg", "video/webm", 0),
     ] {
-        let calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(Atomic::<usize>::new(0));
         let mut detector = MimeDetectorCore::new(create_precise_config(true, "webm,ogg", mapping));
         detector.set_media_stream_classifier(Some(Arc::new(CountingClassifier {
             calls: Arc::clone(&calls),
@@ -893,13 +892,13 @@ fn test_refine_without_filename_handles_same_and_different_enabled_pairs() {
                 .refine_detected_mime_type("video/webm", None, DetectionSource::Content(b"data"))
                 .expect("MIME mapping consistency determines whether classification runs")
         );
-        assert_eq!(expected_calls, calls.load(Ordering::Relaxed));
+        assert_eq!(expected_calls, calls.load_relaxed());
     }
 }
 
 #[test]
 fn test_mapping_case_is_ignored_and_equivalent_pairs_choose_stable_output() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let mut explicit = MimeDetectorCore::new(create_precise_config(true, "webm", "webm:Video/WebM,Audio/WebM"));
     explicit.set_media_stream_classifier(Some(Arc::new(CountingClassifier {
         calls: Arc::clone(&calls),
@@ -911,7 +910,7 @@ fn test_mapping_case_is_ignored_and_equivalent_pairs_choose_stable_output() {
             .refine_detected_mime_type("video/webm", Some("upload.webm"), DetectionSource::Content(b"media"))
             .expect("case-insensitive filename mapping should refine")
     );
-    assert_eq!(1, calls.load(Ordering::Relaxed));
+    assert_eq!(1, calls.load_relaxed());
 
     for mapping in [
         "z:video/webm,audio/webm;a:Video/WebM,Audio/WebM",
@@ -931,7 +930,7 @@ fn test_mapping_case_is_ignored_and_equivalent_pairs_choose_stable_output() {
             );
         }
     }
-    assert_eq!(5, calls.load(Ordering::Relaxed));
+    assert_eq!(5, calls.load_relaxed());
 
     for mapping in [
         "webm:video/webm,audio/webm;alt:Video/WebM,Audio/Ogg",
@@ -949,5 +948,5 @@ fn test_mapping_case_is_ignored_and_equivalent_pairs_choose_stable_output() {
                 .expect("different pairs must preserve the detected MIME")
         );
     }
-    assert_eq!(5, calls.load(Ordering::Relaxed));
+    assert_eq!(5, calls.load_relaxed());
 }
