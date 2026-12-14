@@ -165,30 +165,29 @@ impl AdmissionTracker {
 mod tests {
     use std::future::Future;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::Atomic;
+
     use super::AdmissionTracker;
 
-    struct CountingWake(AtomicUsize);
+    struct CountingWake(Atomic<usize>);
 
     impl Wake for CountingWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     struct PanickingWake {
-        dropped: Arc<AtomicBool>,
+        dropped: Arc<Atomic<bool>>,
     }
 
     impl Wake for PanickingWake {
@@ -201,11 +200,11 @@ mod tests {
         }
     }
 
-    struct PanicOnDrop(Arc<AtomicBool>);
+    struct PanicOnDrop(Arc<Atomic<bool>>);
 
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
             panic!("panic payload destructor");
         }
     }
@@ -214,11 +213,11 @@ mod tests {
     fn test_panicking_settlement_waiter_does_not_block_other_waiters() {
         let tracker = Arc::new(AdmissionTracker::default());
         let permit = tracker.register();
-        let payload_dropped = Arc::new(AtomicBool::new(false));
+        let payload_dropped = Arc::new(Atomic::<bool>::new(false));
         let panicking_waker = Waker::from(Arc::new(PanickingWake {
             dropped: Arc::clone(&payload_dropped),
         }));
-        let counting_wake = Arc::new(CountingWake(AtomicUsize::new(0)));
+        let counting_wake = Arc::new(CountingWake(Atomic::<usize>::new(0)));
         let counting_waker = Waker::from(Arc::clone(&counting_wake));
         let mut panicking_context = Context::from_waker(&panicking_waker);
         let mut counting_context = Context::from_waker(&counting_waker);
@@ -229,8 +228,8 @@ mod tests {
         assert_eq!(Poll::Pending, counting_waiter.as_mut().poll(&mut counting_context));
         drop(permit);
 
-        assert!(payload_dropped.load(Ordering::SeqCst));
-        assert_eq!(1, counting_wake.0.load(Ordering::SeqCst));
+        assert!(payload_dropped.load_seq_cst());
+        assert_eq!(1, counting_wake.0.load_seq_cst());
         assert!(!tracker.has_active());
         assert_eq!(Poll::Ready(()), panicking_waiter.as_mut().poll(&mut panicking_context));
         assert_eq!(Poll::Ready(()), counting_waiter.as_mut().poll(&mut counting_context));
@@ -251,7 +250,7 @@ mod tests {
 
         let permit = tracker.register();
         assert!(tracker.has_active());
-        let wake = Arc::new(CountingWake(AtomicUsize::new(0)));
+        let wake = Arc::new(CountingWake(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake));
         let mut context = Context::from_waker(&waker);
         let mut settled = Box::pin(tracker.settled());
@@ -270,7 +269,7 @@ mod tests {
         drop(permit);
 
         assert!(!tracker.has_active());
-        assert_eq!(1, wake.0.load(Ordering::SeqCst));
+        assert_eq!(1, wake.0.load_seq_cst());
         assert_eq!(Poll::Ready(()), settled.as_mut().poll(&mut context));
     }
 
@@ -278,7 +277,7 @@ mod tests {
     fn test_cancelled_settlement_waiters_unregister_their_wakers() {
         let tracker = Arc::new(AdmissionTracker::default());
         let _permit = tracker.register();
-        let wake = Arc::new(CountingWake(AtomicUsize::new(0)));
+        let wake = Arc::new(CountingWake(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake));
         let mut context = Context::from_waker(&waker);
 
@@ -304,8 +303,8 @@ mod tests {
         let tracker = Arc::new(AdmissionTracker::default());
         let first_permit = tracker.register();
         let second_permit = tracker.register();
-        let first_wake = Arc::new(CountingWake(AtomicUsize::new(0)));
-        let second_wake = Arc::new(CountingWake(AtomicUsize::new(0)));
+        let first_wake = Arc::new(CountingWake(Atomic::<usize>::new(0)));
+        let second_wake = Arc::new(CountingWake(Atomic::<usize>::new(0)));
         let first_waker = Waker::from(Arc::clone(&first_wake));
         let second_waker = Waker::from(Arc::clone(&second_wake));
         let mut first_context = Context::from_waker(&first_waker);
@@ -322,10 +321,10 @@ mod tests {
         assert_eq!(2, tracker.state.lock().unwrap().waiters.len());
 
         drop(first_permit);
-        assert_eq!(0, first_wake.0.load(Ordering::SeqCst));
+        assert_eq!(0, first_wake.0.load_seq_cst());
         drop(second_permit);
-        assert_eq!(2, second_wake.0.load(Ordering::SeqCst));
-        assert_eq!(0, first_wake.0.load(Ordering::SeqCst));
+        assert_eq!(2, second_wake.0.load_seq_cst());
+        assert_eq!(0, first_wake.0.load_seq_cst());
         assert_eq!(Poll::Ready(()), first.as_mut().poll(&mut second_context));
         assert_eq!(Poll::Ready(()), second.as_mut().poll(&mut second_context));
     }

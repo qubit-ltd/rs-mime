@@ -614,8 +614,6 @@ mod tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Barrier;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -624,6 +622,7 @@ mod tests {
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::Atomic;
     use qubit_operation::GroupOptions;
     use qubit_operation::OperationManager;
 
@@ -694,10 +693,10 @@ mod tests {
         services: MimeExecutionServices,
         action: WakerAction,
         thread: std::sync::Mutex<Option<std::thread::Thread>>,
-        clones: AtomicUsize,
-        wakes: AtomicUsize,
-        drops: AtomicUsize,
-        tracker_reentry_succeeded: std::sync::atomic::AtomicBool,
+        clones: Atomic<usize>,
+        wakes: Atomic<usize>,
+        drops: Atomic<usize>,
+        tracker_reentry_succeeded: Atomic<bool>,
     }
 
     impl WakerProbe {
@@ -712,14 +711,14 @@ mod tests {
                     }
                     WakerAction::AdmissionState => {
                         if self.services.admissions.try_has_active().is_none() {
-                            self.tracker_reentry_succeeded.store(false, Ordering::SeqCst);
+                            self.tracker_reentry_succeeded.store_seq_cst(false);
                         }
                     }
                 }
             } else if matches!(self.action, WakerAction::AdmissionState)
                 && self.services.admissions.try_has_active().is_none()
             {
-                self.tracker_reentry_succeeded.store(false, Ordering::SeqCst);
+                self.tracker_reentry_succeeded.store_seq_cst(false);
             }
         }
 
@@ -809,7 +808,7 @@ mod tests {
 
     unsafe fn clone_raw_waker(data: *const ()) -> RawWaker {
         let probe = unsafe { Arc::<WakerProbe>::from_raw(data.cast()) };
-        probe.clones.fetch_add(1, Ordering::SeqCst);
+        probe.clones.seq_cst().fetch_add(1);
         probe.observe(false);
         let clone = Arc::clone(&probe);
         let original = Arc::into_raw(probe);
@@ -820,7 +819,7 @@ mod tests {
 
     unsafe fn wake_raw_waker(data: *const ()) {
         let probe = unsafe { Arc::<WakerProbe>::from_raw(data.cast()) };
-        probe.wakes.fetch_add(1, Ordering::SeqCst);
+        probe.wakes.seq_cst().fetch_add(1);
         probe.observe(true);
         if let Some(thread) = probe.thread.lock().unwrap().as_ref() {
             thread.unpark();
@@ -829,7 +828,7 @@ mod tests {
 
     unsafe fn wake_raw_waker_by_ref(data: *const ()) {
         let probe = unsafe { Arc::<WakerProbe>::from_raw(data.cast()) };
-        probe.wakes.fetch_add(1, Ordering::SeqCst);
+        probe.wakes.seq_cst().fetch_add(1);
         probe.observe(true);
         if let Some(thread) = probe.thread.lock().unwrap().as_ref() {
             thread.unpark();
@@ -839,7 +838,7 @@ mod tests {
 
     unsafe fn drop_raw_waker(data: *const ()) {
         let probe = unsafe { Arc::<WakerProbe>::from_raw(data.cast()) };
-        probe.drops.fetch_add(1, Ordering::SeqCst);
+        probe.drops.seq_cst().fetch_add(1);
         probe.observe(false);
     }
 
@@ -876,10 +875,10 @@ mod tests {
             services: services.clone(),
             action,
             thread: std::sync::Mutex::new(None),
-            clones: AtomicUsize::new(0),
-            wakes: AtomicUsize::new(0),
-            drops: AtomicUsize::new(0),
-            tracker_reentry_succeeded: std::sync::atomic::AtomicBool::new(true),
+            clones: Atomic::<usize>::new(0),
+            wakes: Atomic::<usize>::new(0),
+            drops: Atomic::<usize>::new(0),
+            tracker_reentry_succeeded: Atomic::<bool>::new(true),
         });
         let waiter_probe = Arc::clone(&probe);
         let (tx, rx) = mpsc::sync_channel(1);
@@ -890,11 +889,11 @@ mod tests {
             tx.send(rejected).unwrap();
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while probe.clones.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+        while probe.clones.load_seq_cst() == 0 && std::time::Instant::now() < deadline {
             std::thread::yield_now();
         }
         assert!(
-            probe.clones.load(Ordering::SeqCst) > 0,
+            probe.clones.load_seq_cst() > 0,
             "waiter should register its custom waker"
         );
         (waiter, rx, probe)
@@ -986,10 +985,10 @@ mod tests {
             services: services.clone(),
             action: WakerAction::AdmissionState,
             thread: std::sync::Mutex::new(None),
-            clones: AtomicUsize::new(0),
-            wakes: AtomicUsize::new(0),
-            drops: AtomicUsize::new(0),
-            tracker_reentry_succeeded: std::sync::atomic::AtomicBool::new(true),
+            clones: Atomic::<usize>::new(0),
+            wakes: Atomic::<usize>::new(0),
+            drops: Atomic::<usize>::new(0),
+            tracker_reentry_succeeded: Atomic::<bool>::new(true),
         });
         let normal_waker = normal_wake.waker();
         let mut normal_context = Context::from_waker(&normal_waker);
@@ -1006,8 +1005,8 @@ mod tests {
         };
         submitter.join().unwrap();
 
-        assert_eq!(1, normal_wake.wakes.load(Ordering::SeqCst));
-        assert!(normal_wake.tracker_reentry_succeeded.load(Ordering::SeqCst));
+        assert_eq!(1, normal_wake.wakes.load_seq_cst());
+        assert!(normal_wake.tracker_reentry_succeeded.load_seq_cst());
         assert!(panicking_waiter.as_mut().poll(&mut panicking_context).is_ready());
         assert!(normal_waiter.as_mut().poll(&mut normal_context).is_ready());
         let _ = block_on_timeout(operation.wait_outcome()).expect("accepted typed operation should complete");
@@ -1050,10 +1049,10 @@ mod tests {
             services: services.clone(),
             action: WakerAction::AdmissionState,
             thread: std::sync::Mutex::new(None),
-            clones: AtomicUsize::new(0),
-            wakes: AtomicUsize::new(0),
-            drops: AtomicUsize::new(0),
-            tracker_reentry_succeeded: std::sync::atomic::AtomicBool::new(true),
+            clones: Atomic::<usize>::new(0),
+            wakes: Atomic::<usize>::new(0),
+            drops: Atomic::<usize>::new(0),
+            tracker_reentry_succeeded: Atomic::<bool>::new(true),
         });
         let waker = probe.waker();
         let waiter_probe = Arc::clone(&probe);
@@ -1074,11 +1073,11 @@ mod tests {
         rx.recv_timeout(std::time::Duration::from_secs(2))
             .expect("settlement waiter should finish");
         waiter.join().unwrap();
-        assert!(probe.clones.load(Ordering::SeqCst) >= 2);
-        assert!(probe.wakes.load(Ordering::SeqCst) > 0);
-        assert!(probe.drops.load(Ordering::SeqCst) > 0);
+        assert!(probe.clones.load_seq_cst() >= 2);
+        assert!(probe.wakes.load_seq_cst() > 0);
+        assert!(probe.drops.load_seq_cst() > 0);
         assert!(
-            probe.tracker_reentry_succeeded.load(Ordering::SeqCst),
+            probe.tracker_reentry_succeeded.load_seq_cst(),
             "RawWaker callbacks must run outside the tracker mutex"
         );
     }
@@ -1093,7 +1092,7 @@ mod tests {
             entered: Arc::clone(&entered),
             release: Arc::clone(&release),
             fail_first: false,
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
         });
         let services = MimeExecutionServices::new(manager, group, port, 32).unwrap();
         let mut active = fill_group_until_stopped(&services);
@@ -1117,7 +1116,7 @@ mod tests {
         shutdown_thread.join().unwrap();
         assert!(waiter_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap());
         waiter.join().unwrap();
-        assert!(probe.wakes.load(Ordering::SeqCst) > 0);
+        assert!(probe.wakes.load_seq_cst() > 0);
         let _ = active.request_stop(qubit_operation::StopReason::UserCancelled);
         let _ = block_on(active.wait_outcome()).unwrap();
         let _ = block_on(active.wait_settlement());
@@ -1136,7 +1135,7 @@ mod tests {
             entered: Arc::clone(&entered),
             release: Arc::clone(&release),
             fail_first: false,
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
         });
         let services = MimeExecutionServices::new(manager, group, port, 32).unwrap();
         let (parent_manager_tx, parent_manager_rx) = mpsc::sync_channel(1);
@@ -1166,10 +1165,10 @@ mod tests {
             services: services.clone(),
             action: WakerAction::ReenterShutdown,
             thread: std::sync::Mutex::new(None),
-            clones: AtomicUsize::new(0),
-            wakes: AtomicUsize::new(0),
-            drops: AtomicUsize::new(0),
-            tracker_reentry_succeeded: std::sync::atomic::AtomicBool::new(true),
+            clones: Atomic::<usize>::new(0),
+            wakes: Atomic::<usize>::new(0),
+            drops: Atomic::<usize>::new(0),
+            tracker_reentry_succeeded: Atomic::<bool>::new(true),
         });
         let waiter_probe = Arc::clone(&probe);
         let (registered_tx, registered_rx) = mpsc::sync_channel(1);
@@ -1207,11 +1206,11 @@ mod tests {
             .unwrap();
         prepare_thread.join().unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while probe.wakes.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+        while probe.wakes.load_seq_cst() == 0 && std::time::Instant::now() < deadline {
             std::thread::yield_now();
         }
         assert!(
-            probe.wakes.load(Ordering::SeqCst) > 0,
+            probe.wakes.load_seq_cst() > 0,
             "prepare completion must wake the descendant waiter"
         );
         let _ = parent.request_stop(qubit_operation::StopReason::UserCancelled);
@@ -1251,7 +1250,7 @@ mod tests {
         stop_thread.join().unwrap();
         assert!(waiter_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap());
         waiter.join().unwrap();
-        assert!(probe.wakes.load(Ordering::SeqCst) > 0);
+        assert!(probe.wakes.load_seq_cst() > 0);
         let _ = active.request_stop(qubit_operation::StopReason::UserCancelled);
         let _ = block_on(active.wait_outcome()).unwrap();
         let _ = block_on(active.wait_settlement());
@@ -1274,11 +1273,11 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct FailOncePort(AtomicUsize);
+    struct FailOncePort(Atomic<usize>);
 
     impl MimeExecutionPort for FailOncePort {
         fn prepare(&self) -> Result<(), MimeError> {
-            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.0.seq_cst().fetch_add(1) == 0 {
                 Err(MimeError::ExecutionServicesRequired)
             } else {
                 Ok(())
@@ -1291,7 +1290,7 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct RetryShutdownPort(AtomicUsize);
+    struct RetryShutdownPort(Atomic<usize>);
 
     impl MimeExecutionPort for RetryShutdownPort {
         fn prepare(&self) -> Result<(), MimeError> {
@@ -1299,7 +1298,7 @@ mod tests {
         }
 
         fn shutdown(&self) -> Result<(), MimeError> {
-            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.0.seq_cst().fetch_add(1) == 0 {
                 Err(MimeError::ExecutionServicesRequired)
             } else {
                 Ok(())
@@ -1312,12 +1311,12 @@ mod tests {
         entered: Arc<Barrier>,
         release: Arc<Barrier>,
         fail_first: bool,
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
     }
 
     impl MimeExecutionPort for GatedPreparePort {
         fn prepare(&self) -> Result<(), MimeError> {
-            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            let call = self.calls.seq_cst().fetch_add(1);
             self.entered.wait();
             self.release.wait();
             if self.fail_first && call == 0 {
@@ -1342,7 +1341,7 @@ mod tests {
             entered: Arc::clone(&entered),
             release: Arc::clone(&release),
             fail_first: false,
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
         });
         let services = MimeExecutionServices::new(manager, group.clone(), port.clone(), 32).unwrap();
         let preparing = services.clone();
@@ -1362,7 +1361,7 @@ mod tests {
         prepare_thread.join().unwrap().unwrap();
         assert!(services.is_prepared());
         assert!(services.accepts_children());
-        assert_eq!(1, port.calls.load(Ordering::SeqCst));
+        assert_eq!(1, port.calls.load_seq_cst());
     }
 
     #[test]
@@ -1375,7 +1374,7 @@ mod tests {
             entered: Arc::clone(&entered),
             release: Arc::clone(&release),
             fail_first: true,
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
         });
         let services = MimeExecutionServices::new(manager, group, port.clone(), 32).unwrap();
 
@@ -1398,7 +1397,7 @@ mod tests {
         assert!(!services.is_prepared());
         release.wait();
         retry_thread.join().unwrap().unwrap();
-        assert_eq!(2, port.calls.load(Ordering::SeqCst));
+        assert_eq!(2, port.calls.load_seq_cst());
         assert!(services.is_prepared());
         assert!(services.accepts_children());
     }
@@ -1413,7 +1412,7 @@ mod tests {
             entered: Arc::clone(&entered),
             release: Arc::clone(&release),
             fail_first: false,
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
         });
         let services = MimeExecutionServices::new(manager, group.clone(), port, 32).unwrap();
         let runtime = MimeRuntime::builtin()
@@ -1603,7 +1602,7 @@ mod tests {
                 entered: Arc::clone(&entered),
                 release: Arc::clone(&release),
                 fail_first: false,
-                calls: AtomicUsize::new(0),
+                calls: Atomic::<usize>::new(0),
             }),
             32,
         )
@@ -1682,7 +1681,7 @@ mod tests {
     fn test_service_prepare_failure_rolls_back_and_retry_is_idempotent() {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
-        let port = Arc::new(FailOncePort(AtomicUsize::new(0)));
+        let port = Arc::new(FailOncePort(Atomic::<usize>::new(0)));
         let services = MimeExecutionServices::new(manager, group, port.clone(), 32).unwrap();
 
         assert!(matches!(services.prepare(), Err(MimeError::ExecutionServicesRequired)));
@@ -1693,7 +1692,7 @@ mod tests {
         services.prepare().unwrap();
         assert_eq!(
             2,
-            port.0.load(Ordering::SeqCst),
+            port.0.load_seq_cst(),
             "prepared state does not restart the port"
         );
 
@@ -1703,7 +1702,7 @@ mod tests {
         assert!(matches!(services.prepare(), Err(MimeError::ExecutionServicesRequired)));
         assert_eq!(
             2,
-            port.0.load(Ordering::SeqCst),
+            port.0.load_seq_cst(),
             "stopped services cannot prepare again"
         );
     }
@@ -1783,7 +1782,7 @@ mod tests {
             entered: Arc::clone(&entered),
             release: Arc::clone(&release),
             fail_first: true,
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
         };
         let services = MimeExecutionServices::new(manager, group, Arc::new(port), 32).unwrap();
         let preparing = services.clone();
@@ -1870,7 +1869,7 @@ mod tests {
     fn test_shutdown_observer_retries_failed_stop_after_settlement() {
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
-        let port = Arc::new(RetryShutdownPort(AtomicUsize::new(0)));
+        let port = Arc::new(RetryShutdownPort(Atomic::<usize>::new(0)));
         let services = MimeExecutionServices::new(manager, group, port.clone(), 32).unwrap();
         services.prepare().unwrap();
 
@@ -1887,7 +1886,7 @@ mod tests {
             observer.stop_services(),
             Err(MimeError::OperationShutdownPending)
         ));
-        assert_eq!(port.0.load(Ordering::SeqCst), 0);
+        assert_eq!(port.0.load_seq_cst(), 0);
 
         let settled = block_on(observer.wait_services_settled()).unwrap();
         assert!(settled.operations_settled);
@@ -1908,7 +1907,7 @@ mod tests {
         assert!(stopped.services_stopped);
         assert!(stopped.group.is_some());
         assert!(observer.stop_services().unwrap().services_stopped);
-        assert_eq!(port.0.load(Ordering::SeqCst), 2);
+        assert_eq!(port.0.load_seq_cst(), 2);
         let report = block_on(observer.wait_group_shutdown()).unwrap();
         assert_eq!(report.snapshot.active_operations, 0);
         assert_eq!(report.snapshot.queued_operations, 0);
