@@ -124,21 +124,16 @@ impl AsyncMimeDetectorBackend for PrefixBackend {
                 let BorrowedMimeInput::ManagedProvider { session, .. } = input else {
                     panic!("managed prefix backend must receive the opened read session")
                 };
-                if self.requirement == 1 {
-                    let mut total = 0;
-                    for _ in 0..8 {
-                        let mut bytes = [0; 8];
-                        let count = session.read(&mut bytes).await?;
-                        total += count;
-                        if count == 0 {
-                            break;
-                        }
+                let mut total = 0;
+                while total < self.requirement {
+                    let mut byte = [0];
+                    let count = session.read(&mut byte).await?;
+                    total += count;
+                    if count == 0 {
+                        break;
                     }
-                    total
-                } else {
-                    let mut bytes = vec![0; self.requirement];
-                    session.read(&mut bytes).await?
                 }
+                total
             } else {
                 let BorrowedMimeInput::Bytes { content, extent, .. } = input else {
                     panic!("automatic prefix backend must receive bounded bytes")
@@ -551,6 +546,66 @@ fn test_managed_sequential_zero_prefix_window_skips_provider_reads() {
     }
     assert_eq!(observed.load_seq_cst(), 0);
     assert_eq!(provider_reads.load_seq_cst(), 0, "zero window performs no provider I/O");
+    let shutdown = services.shutdown();
+    assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
+    assert!(shutdown.stop_services().unwrap().services_stopped);
+}
+
+#[test]
+fn test_managed_sequential_prefix_returns_budget_error_when_request_budget_exhausts() {
+    let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
+    let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
+    let services =
+        MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
+    services.prepare().unwrap();
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+    let registry = MimeDetectorRegistry::default();
+    registry
+        .register_async_provider(PrefixProvider {
+            requirement: 8,
+            managed_reads: true,
+            observed: Arc::clone(&observed),
+            calls: Arc::new(Atomic::<usize>::new(0)),
+        })
+        .unwrap();
+    let runtime = MimeRuntime::builtin()
+        .unwrap()
+        .with_execution_services(services.clone())
+        .with_async_provider_selection(
+            &registry,
+            &qubit_spi::ProviderSelection::named("prefix-runtime-test").unwrap(),
+        )
+        .unwrap();
+    let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec());
+    let provider_reads = Arc::clone(&filesystem.read_calls);
+    let filesystem = qubit_fs::AsyncFileSystem::from_spi(filesystem).unwrap();
+    let mut operation = runtime
+        .try_submit_detection(
+            OwnedMimeInput::Provider {
+                file_system: Arc::new(filesystem),
+                path: qubit_fs::Path::parse("/input").unwrap(),
+            },
+            MimeOperationOptions {
+                max_buffer_bytes: Some(8),
+                max_read_bytes: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|failure| panic!("request-budget prefix operation rejected: {:?}", failure.reason));
+
+    match block_on(operation.wait_outcome()).unwrap() {
+        qubit_operation::OperationOutcome::Failed(MimeError::BudgetExceeded {
+            kind: "read",
+            requested,
+            limit,
+        }) => {
+            assert_eq!(requested, 1, "the next non-empty read is rejected at request-budget exhaustion");
+            assert_eq!(limit, 1, "the reported request permit is the configured ceiling");
+        }
+        other => panic!("a non-empty read with logical prefix remaining must return BudgetExceeded, not EOF: {other:?}"),
+    }
+    assert_eq!(provider_reads.load_seq_cst(), 1, "provider receives only the permitted byte");
+    assert_eq!(observed.load_seq_cst(), usize::MAX, "backend does not report a completed prefix after failure");
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
     assert!(shutdown.stop_services().unwrap().services_stopped);
