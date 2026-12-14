@@ -7,8 +7,6 @@
 // =============================================================================
 //! Prepare-claim cleanup for MIME execution services.
 
-use std::sync::atomic::Ordering;
-
 use super::MimeExecutionServices;
 
 /// Releases the prepare claim on every return path, including unwinding.
@@ -28,11 +26,11 @@ impl Drop for PreparePermit<'_> {
             if self.services.lifecycle() == super::MimeServiceLifecycle::Draining {
                 self.services
                     .lifecycle
-                    .store(super::MimeServiceLifecycle::ClosedWithoutStart as u8, Ordering::Release);
+                    .store(super::MimeServiceLifecycle::ClosedWithoutStart as u8);
             }
-            self.services.preparing.store(false, Ordering::Release);
+            self.services.preparing.store(false);
         } else {
-            self.services.preparing.store(false, Ordering::Release);
+            self.services.preparing.store(false);
         }
     }
 }

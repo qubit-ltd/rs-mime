@@ -10,10 +10,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU8;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use qubit_operation::AsyncOperationGroup;
 use qubit_operation::AsyncOperationManager;
@@ -104,18 +101,18 @@ pub struct MimeExecutionServices {
     /// Read-budget contexts indexed by operation ID.
     read_trees: Arc<ReadTreeRegistry>,
     /// Lifecycle state: new, prepared, shutting down, or stopped.
-    lifecycle: Arc<AtomicU8>,
+    lifecycle: Arc<Atomic<u8>>,
     /// Whether new root-level submissions are closed.
-    top_closed: Arc<AtomicBool>,
+    top_closed: Arc<Atomic<bool>>,
     /// Whether stop has frozen all MIME-mediated child submissions.
-    admission_frozen: Arc<AtomicBool>,
+    admission_frozen: Arc<Atomic<bool>>,
     /// Serializes lifecycle transitions.
     lifecycle_lock: Arc<Mutex<()>>,
     /// Claims the one blocking execution shutdown call without holding locks
     /// that a shutdown callback can re-enter.
-    stopping: Arc<AtomicBool>,
+    stopping: Arc<Atomic<bool>>,
     /// Claims the single out-of-lock prepare callback.
-    preparing: Arc<AtomicBool>,
+    preparing: Arc<Atomic<bool>>,
     /// Prevents submissions racing with settlement and shutdown.
     submission_lock: Arc<Mutex<()>>,
     /// Observers for operations that have not yet settled.
@@ -123,10 +120,10 @@ pub struct MimeExecutionServices {
     /// Handle for draining the MIME operation group after workers stop.
     group_shutdown: Arc<Mutex<Option<AsyncShutdownHandle>>>,
     /// Whether all tracked operations have published settlement.
-    operations_settled: Arc<AtomicBool>,
+    operations_settled: Arc<Atomic<bool>>,
     /// Invalidates settlement snapshots whenever admission or observer state
     /// changes.
-    settlement_generation: Arc<AtomicU64>,
+    settlement_generation: Arc<Atomic<u64>>,
     /// Admissions still executing outside MIME locks.
     admissions: Arc<AdmissionTracker>,
 }
@@ -149,7 +146,7 @@ impl MimeExecutionServices {
     /// Returns the shared service lifecycle phase.
     #[must_use]
     pub fn lifecycle(&self) -> MimeServiceLifecycle {
-        MimeServiceLifecycle::from_raw(self.lifecycle.load(Ordering::Acquire))
+        MimeServiceLifecycle::from_raw(self.lifecycle.load())
     }
 
     /// Poisons read-tree registration so integration coverage can verify lock
@@ -204,17 +201,17 @@ impl MimeExecutionServices {
                 staging: 256 * 1024 * 1024,
             }),
             read_trees: Arc::new(ReadTreeRegistry::default()),
-            lifecycle: Arc::new(AtomicU8::new(0)),
-            top_closed: Arc::new(AtomicBool::new(false)),
-            admission_frozen: Arc::new(AtomicBool::new(false)),
+            lifecycle: Arc::new(Atomic::new(0_u8)),
+            top_closed: Arc::new(Atomic::new(false)),
+            admission_frozen: Arc::new(Atomic::new(false)),
             lifecycle_lock: Arc::new(Mutex::new(())),
-            stopping: Arc::new(AtomicBool::new(false)),
-            preparing: Arc::new(AtomicBool::new(false)),
+            stopping: Arc::new(Atomic::new(false)),
+            preparing: Arc::new(Atomic::new(false)),
             submission_lock: Arc::new(Mutex::new(())),
             observers: Arc::new(Mutex::new(Vec::new())),
             group_shutdown: Arc::new(Mutex::new(None)),
-            operations_settled: Arc::new(AtomicBool::new(false)),
-            settlement_generation: Arc::new(AtomicU64::new(0)),
+            operations_settled: Arc::new(Atomic::new(false)),
+            settlement_generation: Arc::new(Atomic::new(0_u64)),
             admissions: Arc::new(AdmissionTracker::default()),
         })
     }
@@ -228,7 +225,7 @@ impl MimeExecutionServices {
                 MimeServiceLifecycle::NotStarted => {}
                 _ => return Err(crate::MimeError::ExecutionServicesRequired),
             }
-            if self.preparing.swap(true, Ordering::AcqRel) {
+            if self.preparing.swap(true) {
                 return Err(crate::MimeError::OperationShutdownPending);
             }
         }
@@ -242,10 +239,10 @@ impl MimeExecutionServices {
             let submissions = self.submission_guard();
             let close = if self.lifecycle() == MimeServiceLifecycle::NotStarted {
                 self.lifecycle
-                    .store(MimeServiceLifecycle::Running as u8, Ordering::Release);
+                    .store(MimeServiceLifecycle::Running as u8);
                 false
             } else if self.lifecycle() == MimeServiceLifecycle::Draining {
-                self.admission_frozen.store(true, Ordering::Release);
+                self.admission_frozen.store(true);
                 true
             } else {
                 false
@@ -271,19 +268,19 @@ impl MimeExecutionServices {
                 MimeServiceLifecycle::Stopped | MimeServiceLifecycle::ClosedWithoutStart
             ) {
                 let submissions = self.submission_guard();
-                self.top_closed.store(true, Ordering::Release);
-                let freeze = self.preparing.load(Ordering::Acquire);
+                self.top_closed.store(true);
+                let freeze = self.preparing.load();
                 if freeze {
-                    self.admission_frozen.store(true, Ordering::Release);
+                    self.admission_frozen.store(true);
                 }
                 let next = if self.lifecycle() == MimeServiceLifecycle::NotStarted
-                    && !self.preparing.load(Ordering::Acquire)
+                    && !self.preparing.load()
                 {
                     MimeServiceLifecycle::ClosedWithoutStart
                 } else {
                     MimeServiceLifecycle::Draining
                 };
-                self.lifecycle.store(next as u8, Ordering::Release);
+                self.lifecycle.store(next as u8);
                 drop(submissions);
                 freeze
             } else {
@@ -327,8 +324,8 @@ impl MimeExecutionServices {
             return None;
         }
         let permit = self.admissions.register();
-        self.settlement_generation.fetch_add(1, Ordering::AcqRel);
-        self.operations_settled.store(false, Ordering::Release);
+        self.settlement_generation.fetch_add(1);
+        self.operations_settled.store(false);
         Some(permit)
     }
 
@@ -361,8 +358,8 @@ impl MimeExecutionServices {
             snapshot.settlement.is_none()
         });
         observers.push(observer);
-        self.settlement_generation.fetch_add(1, Ordering::AcqRel);
-        self.operations_settled.store(false, Ordering::Release);
+        self.settlement_generation.fetch_add(1);
+        self.operations_settled.store(false);
     }
 
     /// Counts recoveries that are neither resolved nor transferred.
@@ -394,14 +391,14 @@ impl MimeExecutionServices {
     #[must_use]
     pub(in crate::detector) fn is_prepared(&self) -> bool {
         self.lifecycle() == MimeServiceLifecycle::Running
-            && !self.top_closed.load(Ordering::Acquire)
-            && !self.admission_frozen.load(Ordering::Acquire)
+            && !self.top_closed.load()
+            && !self.admission_frozen.load()
     }
     /// Returns whether child submissions can still be accepted.
     #[inline]
     #[must_use]
     pub(in crate::detector) fn accepts_children(&self) -> bool {
-        if self.admission_frozen.load(Ordering::Acquire) {
+        if self.admission_frozen.load() {
             return false;
         }
         match self.lifecycle() {
@@ -928,13 +925,13 @@ mod tests {
         );
         waiter.join().unwrap();
 
-        let generation = services.settlement_generation.load(Ordering::Acquire);
+        let generation = services.settlement_generation.load();
         let provisional = services
             .begin_admission(true)
             .expect("Draining accepts children until freeze");
         drop(provisional);
-        assert!(services.settlement_generation.load(Ordering::Acquire) > generation);
-        assert!(!services.operations_settled.load(Ordering::Acquire));
+        assert!(services.settlement_generation.load() > generation);
+        assert!(!services.operations_settled.load());
         assert!(
             block_on(services.shutdown().wait_services_settled())
                 .unwrap()
@@ -1809,7 +1806,7 @@ mod tests {
             prepare_thread.join().unwrap(),
             Err(MimeError::ExecutionServicesRequired)
         ));
-        assert!(!services.preparing.load(Ordering::Acquire));
+        assert!(!services.preparing.load());
         assert_eq!(MimeServiceLifecycle::ClosedWithoutStart, services.lifecycle());
         assert!(matches!(services.prepare(), Err(MimeError::ExecutionServicesRequired)));
     }
