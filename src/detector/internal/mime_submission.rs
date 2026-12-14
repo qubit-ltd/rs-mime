@@ -385,9 +385,9 @@ async fn detect_inner(request: MimeSubmission) -> MimeResult<MimeDetectionReport
                         Arc::clone(&read_tree),
                         crate::detector::metered_read_session::SequentialReadConfig {
                             operation_context: _scope.context().clone(),
-                            request_limit: request_limit,
-                            payload_limit: payload_limit,
-                            logical_window: logical_window,
+                            request_limit,
+                            payload_limit,
+                            logical_window,
                         },
                     )
                     .await?
