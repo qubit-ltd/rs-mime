@@ -2767,7 +2767,7 @@ fn test_filename_short_circuit_rechecks_services_after_shutdown() {
             assert_eq!(InputExtent::Complete, extent);
             assert_eq!(Some("document.pdf"), filename.as_deref());
         }
-        other => panic!("rejection must return the original byte input: {other:?}"),
+        _ => panic!("rejection must return the original byte input"),
     }
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
     let _ = shutdown.stop_services().unwrap();
@@ -2835,7 +2835,7 @@ fn test_filename_short_circuit_submission_races_service_shutdown() {
                     assert_eq!(InputExtent::Complete, extent);
                     assert_eq!(Some("document.pdf"), filename.as_deref());
                 }
-                other => panic!("rejection must return the original byte input: {other:?}"),
+                _ => panic!("rejection must return the original byte input"),
             }
         }
     }
@@ -2893,7 +2893,7 @@ fn test_filename_short_circuit_submission_rejects_after_synchronized_shutdown() 
             assert_eq!(InputExtent::Complete, extent);
             assert_eq!(Some("document.pdf"), filename.as_deref());
         }
-        other => panic!("rejection must return the original byte input: {other:?}"),
+        _ => panic!("rejection must return the original byte input"),
     }
 
     let _ = block_on(shutdown.wait_services_settled()).unwrap();

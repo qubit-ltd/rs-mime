@@ -1778,7 +1778,7 @@ fn test_operation_provider_uses_candidate_position_for_rank_conflicts_and_ties()
                 OwnedMimeInput::bytes(Arc::from(b"x".as_slice()), InputExtent::Complete),
                 MimeOperationOptions::default(),
             )
-            .unwrap();
+            .unwrap_or_else(|_| panic!("ordered candidate operation should be accepted"));
         match block_on(operation.wait_outcome()).unwrap() {
             qubit_operation::OperationOutcome::Succeeded(report) => {
                 assert_eq!(Some(expected), report.mime_type.as_deref());
