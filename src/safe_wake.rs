@@ -25,7 +25,7 @@ pub(crate) fn wake_safely(waker: Waker) {
 ///
 /// # Parameters
 /// - `payload`: Panic payload to dispose of inside an unwind boundary.
-fn dispose_panic_payload(payload: Box<dyn std::any::Any + Send + 'static>) {
+pub(crate) fn dispose_panic_payload(payload: Box<dyn std::any::Any + Send + 'static>) {
     if let Err(secondary) = panic::catch_unwind(AssertUnwindSafe(|| drop(payload))) {
         // A panicking payload cannot be safely freed after its destructor
         // fails.
