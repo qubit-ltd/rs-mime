@@ -40,8 +40,8 @@ regex = "^1.13"
 roxmltree = "^0.21"
 thiserror = "^2.0"
 
-qubit-io = "^0.19.6"
-qubit-operation = { version = "^0.3.2", path = "../rs-operation" }
+qubit-io = ">=0.19.6,<0.20.0"
+qubit-operation = { version = ">=0.3.2,<0.4.0", path = "../rs-operation" }
 
 qubit-fs = { version = "^0.4", path = "../rs-fs", default-features = false, features = ["async"] }
 
@@ -76,6 +76,45 @@ harness = false
 [[bench]]
 name = "repository_matching"
 harness = false
+
+[workspace.metadata.rs-infra]
+verify-path-dependency-branches = true
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-atomic"]
+git = "https://github.com/qubit-ltd/rs-atomic.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-operation"]
+git = "https://github.com/qubit-ltd/rs-operation.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-config"]
+git = "https://github.com/qubit-ltd/rs-config.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-datatype"]
+git = "https://github.com/qubit-ltd/rs-datatype.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-fs"]
+git = "https://github.com/qubit-ltd/rs-fs.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-fs-local"]
+git = "https://github.com/qubit-ltd/rs-fs-local.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-local-files"]
+git = "https://github.com/qubit-ltd/rs-local-files.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-fs-registry"]
+git = "https://github.com/qubit-ltd/rs-fs-registry.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../rs-fs-testkit"]
+git = "https://github.com/qubit-ltd/rs-fs-testkit.git"
+branch = "dev-starfish"
 
 [workspace]
 

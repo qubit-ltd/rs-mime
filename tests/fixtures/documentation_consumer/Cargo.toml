@@ -8,10 +8,33 @@ rust-version = "1.100.1"
 qubit-atomic = { version = "0.19", path = "../../../../rs-atomic" }
 qubit-mime = { version = "^0.22", path = "../../.." }
 qubit-fs = { version = "^0.4", path = "../../../../rs-fs", default-features = false, features = ["async"] }
-qubit-io = "^0.19.6"
-qubit-operation = "^0.3.2"
+qubit-io = ">=0.19.6,<0.20.0"
+qubit-operation = ">=0.3.2,<0.4.0"
 qubit-config = { version = "^0.16", path = "../../../../rs-config" }
 qubit-spi = "^0.14"
+
+[workspace.metadata.rs-infra]
+verify-path-dependency-branches = true
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-atomic"]
+git = "https://github.com/qubit-ltd/rs-atomic.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-fs"]
+git = "https://github.com/qubit-ltd/rs-fs.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-operation"]
+git = "https://github.com/qubit-ltd/rs-operation.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-config"]
+git = "https://github.com/qubit-ltd/rs-config.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-datatype"]
+git = "https://github.com/qubit-ltd/rs-datatype.git"
+branch = "dev-starfish"
 
 [workspace]
 

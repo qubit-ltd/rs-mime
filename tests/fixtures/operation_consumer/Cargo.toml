@@ -7,10 +7,25 @@ publish = false
 
 [dependencies]
 qubit-fs = { version = "^0.4.0", path = "../../../../rs-fs", default-features = false, features = ["async"] }
-qubit-io = "^0.19.6"
+qubit-io = ">=0.19.6,<0.20.0"
 qubit-mime = { path = "../../.." }
 qubit-spi = "^0.14.3"
-qubit-operation = { version = "^0.3.2", path = "../../../../rs-operation" }
+qubit-operation = { version = ">=0.3.2,<0.4.0", path = "../../../../rs-operation" }
+
+[workspace.metadata.rs-infra]
+verify-path-dependency-branches = true
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-fs"]
+git = "https://github.com/qubit-ltd/rs-fs.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-operation"]
+git = "https://github.com/qubit-ltd/rs-operation.git"
+branch = "dev-starfish"
+
+[workspace.metadata.rs-infra.path-dependencies."../../../../rs-datatype"]
+git = "https://github.com/qubit-ltd/rs-datatype.git"
+branch = "dev-starfish"
 
 [workspace]
 
