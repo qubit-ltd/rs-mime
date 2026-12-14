@@ -6,11 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -44,16 +43,16 @@ use qubit_spi::ProviderMetadata;
 #[derive(Debug)]
 struct CountingFileSystem {
     properties: qubit_fs::spi::ProviderProperties,
-    opens: Arc<AtomicUsize>,
-    transferred: Option<Arc<AtomicUsize>>,
+    opens: Arc<Atomic<usize>>,
+    transferred: Option<Arc<Atomic<usize>>>,
 }
 
 impl CountingFileSystem {
-    fn new(opens: Arc<AtomicUsize>) -> Self {
+    fn new(opens: Arc<Atomic<usize>>) -> Self {
         Self::with_semantics(opens, qubit_fs::path::PathSemantics::Hierarchical)
     }
 
-    fn with_semantics(opens: Arc<AtomicUsize>, semantics: qubit_fs::path::PathSemantics) -> Self {
+    fn with_semantics(opens: Arc<Atomic<usize>>, semantics: qubit_fs::path::PathSemantics) -> Self {
         use qubit_fs::metadata::FileSystemCapabilities;
         use qubit_fs::metadata::FileSystemCapability;
         use qubit_fs::metadata::FileSystemId;
@@ -83,7 +82,7 @@ impl CountingFileSystem {
         }
     }
 
-    fn with_transfer_counter(mut self, transferred: Arc<AtomicUsize>) -> Self {
+    fn with_transfer_counter(mut self, transferred: Arc<Atomic<usize>>) -> Self {
         self.transferred = Some(transferred);
         self
     }
@@ -105,7 +104,7 @@ impl qubit_fs::spi::AsyncFileSystemSpi for CountingFileSystem {
         &'a self,
         request: qubit_fs::spi::OpenReaderRequest<'a>,
     ) -> qubit_fs::spi::SpiFuture<'a, qubit_fs::FsResult<qubit_fs::spi::OpenedAsyncReader>> {
-        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.opens.seq_cst().fetch_add(1);
         let transferred = self.transferred.clone();
         let info = qubit_fs::metadata::OpenedFileInfo::new(
             qubit_fs::metadata::FileSystemId::new("mime-runtime-counting").unwrap(),
@@ -127,7 +126,7 @@ impl qubit_fs::spi::AsyncFileSystemSpi for CountingFileSystem {
 struct PdfInput {
     bytes: Vec<u8>,
     position: usize,
-    transferred: Option<Arc<AtomicUsize>>,
+    transferred: Option<Arc<Atomic<usize>>>,
 }
 
 impl qubit_io::AsyncInput for PdfInput {
@@ -143,7 +142,7 @@ impl qubit_io::AsyncInput for PdfInput {
         output[index..index + read].copy_from_slice(&self.bytes[self.position..self.position + read]);
         self.position += read;
         if let Some(transferred) = &self.transferred {
-            transferred.fetch_add(read, Ordering::SeqCst);
+            transferred.seq_cst().fetch_add(read);
         }
         Poll::Ready(Ok(read))
     }
@@ -341,9 +340,9 @@ impl ReentrantClock {
     }
 }
 
-fn reentrant_root_clock(runtime: MimeRuntime, callback_calls: Arc<AtomicUsize>) -> Arc<ReentrantClock> {
+fn reentrant_root_clock(runtime: MimeRuntime, callback_calls: Arc<Atomic<usize>>) -> Arc<ReentrantClock> {
     Arc::new(ReentrantClock::new(move || {
-        callback_calls.fetch_add(1, Ordering::SeqCst);
+        callback_calls.seq_cst().fetch_add(1);
         let mut nested = runtime
             .try_submit_detection(
                 OwnedMimeInput::bytes(Arc::from(b"nested".as_slice()), InputExtent::Complete),
@@ -408,7 +407,7 @@ impl qubit_operation::TimerRegistration for NoopTimerRegistration {
 struct DeadlineYieldRepositoryProvider {
     repository: Arc<MimeRepository>,
     clock: Arc<DeadlineClock>,
-    pending_observations: Arc<AtomicUsize>,
+    pending_observations: Arc<Atomic<usize>>,
 }
 
 impl qubit_spi::ProviderMetadata for DeadlineYieldRepositoryProvider {
@@ -435,7 +434,7 @@ impl AsyncMimeDetectorProvider for DeadlineYieldRepositoryProvider {
 struct DeadlineYieldRepositoryBackend {
     repository: Arc<MimeRepository>,
     clock: Arc<DeadlineClock>,
-    pending_observations: Arc<AtomicUsize>,
+    pending_observations: Arc<Atomic<usize>>,
 }
 
 impl AsyncMimeDetectorBackend for DeadlineYieldRepositoryBackend {
@@ -461,7 +460,7 @@ impl AsyncMimeDetectorBackend for DeadlineYieldRepositoryBackend {
             let mut matching = Box::pin(detector.guess_content_in(scope, input, options));
             std::future::poll_fn(|cx| {
                 let result = matching.as_mut().poll(cx);
-                if result.is_pending() && pending_observations.fetch_add(1, Ordering::SeqCst) == 0 {
+                if result.is_pending() && pending_observations.seq_cst().fetch_add(1) == 0 {
                     assert!(
                         clock.active_registrations() > 0,
                         "managed detection must register its deadline before polling the repository backend"
@@ -477,14 +476,14 @@ impl AsyncMimeDetectorBackend for DeadlineYieldRepositoryBackend {
 
 struct NeverWakeFileSystem {
     properties: qubit_fs::spi::ProviderProperties,
-    reads: Arc<AtomicUsize>,
-    reader_drops: Arc<AtomicUsize>,
+    reads: Arc<Atomic<usize>>,
+    reader_drops: Arc<Atomic<usize>>,
     control: Arc<NeverWakeControl>,
 }
 
 impl NeverWakeFileSystem {
-    fn new(reads: Arc<AtomicUsize>, reader_drops: Arc<AtomicUsize>, control: Arc<NeverWakeControl>) -> Self {
-        let properties = CountingFileSystem::new(Arc::new(AtomicUsize::new(0))).properties;
+    fn new(reads: Arc<Atomic<usize>>, reader_drops: Arc<Atomic<usize>>, control: Arc<NeverWakeControl>) -> Self {
+        let properties = CountingFileSystem::new(Arc::new(Atomic::<usize>::new(0))).properties;
         Self {
             properties,
             reads,
@@ -549,14 +548,14 @@ impl NeverWakeControl {
 }
 
 struct NeverWakeInput {
-    reads: Arc<AtomicUsize>,
-    reader_drops: Arc<AtomicUsize>,
+    reads: Arc<Atomic<usize>>,
+    reader_drops: Arc<Atomic<usize>>,
     control: Arc<NeverWakeControl>,
 }
 
 impl Drop for NeverWakeInput {
     fn drop(&mut self) {
-        self.reader_drops.fetch_add(1, Ordering::SeqCst);
+        self.reader_drops.seq_cst().fetch_add(1);
     }
 }
 
@@ -570,7 +569,7 @@ impl qubit_io::AsyncInput for NeverWakeInput {
         _index: usize,
         _count: usize,
     ) -> Poll<std::io::Result<usize>> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.reads.seq_cst().fetch_add(1);
         let mut state = self.control.state.lock().unwrap();
         if state.1 {
             Poll::Ready(Ok(0))
@@ -583,18 +582,18 @@ impl qubit_io::AsyncInput for NeverWakeInput {
 
 #[derive(Debug, Default)]
 struct TestExecution {
-    prepared: std::sync::atomic::AtomicUsize,
-    shutdowns: std::sync::atomic::AtomicUsize,
+    prepared: Atomic<usize>,
+    shutdowns: Atomic<usize>,
 }
 
 impl qubit_mime::MimeExecutionPort for TestExecution {
     fn prepare(&self) -> Result<(), qubit_mime::MimeError> {
-        self.prepared.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.prepared.seq_cst().fetch_add(1);
         Ok(())
     }
 
     fn shutdown(&self) -> Result<(), qubit_mime::MimeError> {
-        self.shutdowns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.shutdowns.seq_cst().fetch_add(1);
         Ok(())
     }
 }
@@ -641,8 +640,8 @@ fn test_managed_deadline_wakes_never_waking_provider_read_and_releases_reader() 
     let clock = Arc::new(DeadlineClock::new());
     let clock_source: Arc<dyn ClockSource> = clock.clone();
     let control = Arc::new(NeverWakeControl::default());
-    let reads = Arc::new(AtomicUsize::new(0));
-    let reader_drops = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::new(Atomic::<usize>::new(0));
+    let reader_drops = Arc::new(Atomic::<usize>::new(0));
     let file_system = Arc::new(
         AsyncFileSystem::from_spi(NeverWakeFileSystem::new(
             Arc::clone(&reads),
@@ -673,10 +672,10 @@ fn test_managed_deadline_wakes_never_waking_provider_read_and_releases_reader() 
     };
 
     let startup = Instant::now();
-    while reads.load(Ordering::SeqCst) == 0 && startup.elapsed() < Duration::from_secs(2) {
+    while reads.load_seq_cst() == 0 && startup.elapsed() < Duration::from_secs(2) {
         std::thread::yield_now();
     }
-    assert!(reads.load(Ordering::SeqCst) > 0, "provider read should be pending");
+    assert!(reads.load_seq_cst() > 0, "provider read should be pending");
     let registered = clock.active_registrations() > 0;
     clock.advance_to(10);
 
@@ -708,7 +707,7 @@ fn test_managed_deadline_wakes_never_waking_provider_read_and_releases_reader() 
     let _settlement = block_on(operation.wait_settlement());
     assert_eq!(
         1,
-        reader_drops.load(Ordering::SeqCst),
+        reader_drops.load_seq_cst(),
         "the pending reader must be released"
     );
     assert_eq!(
@@ -738,7 +737,7 @@ fn test_operation_runtime_async_root_clock_callback_reenters_same_services() {
         .unwrap()
         .with_execution_services(services.clone());
 
-    let callback_calls = Arc::new(AtomicUsize::new(0));
+    let callback_calls = Arc::new(Atomic::<usize>::new(0));
     let clock = reentrant_root_clock(runtime.clone(), Arc::clone(&callback_calls));
     let options = options_with_deadline(clock);
 
@@ -768,7 +767,7 @@ fn test_operation_runtime_async_root_clock_callback_reenters_same_services() {
         "outer root and its clock-callback root must both execute and settle"
     );
     worker.join().expect("root submission worker should finish");
-    assert_eq!(1, callback_calls.load(Ordering::SeqCst));
+    assert_eq!(1, callback_calls.load_seq_cst());
 
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -790,7 +789,7 @@ fn test_operation_runtime_async_child_clock_callback_reenters_same_services() {
     let runtime = MimeRuntime::builtin()
         .unwrap()
         .with_execution_services(services.clone());
-    let callback_calls = Arc::new(AtomicUsize::new(0));
+    let callback_calls = Arc::new(Atomic::<usize>::new(0));
     let clock = reentrant_root_clock(runtime.clone(), Arc::clone(&callback_calls));
     let child_options = options_with_deadline(clock);
     let (done_tx, done_rx) = mpsc::sync_channel(1);
@@ -824,7 +823,7 @@ fn test_operation_runtime_async_child_clock_callback_reenters_same_services() {
         OperationOutcome::Succeeded(true)
     ));
     assert!(parent.wait_settlement().unwrap().all_released());
-    assert_eq!(1, callback_calls.load(Ordering::SeqCst));
+    assert_eq!(1, callback_calls.load_seq_cst());
 
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -846,7 +845,7 @@ fn test_operation_runtime_sync_child_clock_callback_reenters_same_services() {
     let runtime = MimeRuntime::builtin()
         .unwrap()
         .with_execution_services(services.clone());
-    let callback_calls = Arc::new(AtomicUsize::new(0));
+    let callback_calls = Arc::new(Atomic::<usize>::new(0));
     let clock = reentrant_root_clock(runtime.clone(), Arc::clone(&callback_calls));
     let child_options = options_with_deadline(clock);
     let (done_tx, done_rx) = mpsc::sync_channel(1);
@@ -880,7 +879,7 @@ fn test_operation_runtime_sync_child_clock_callback_reenters_same_services() {
         OperationOutcome::Succeeded(true)
     ));
     assert!(parent.wait_settlement().unwrap().all_released());
-    assert_eq!(1, callback_calls.load(Ordering::SeqCst));
+    assert_eq!(1, callback_calls.load_seq_cst());
 
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -915,7 +914,7 @@ fn test_managed_deadline_stops_cooperative_repository_matching() {
     let services = services(&manager, 4, Arc::new(TestExecution::default()));
     services.prepare().unwrap();
     let clock = Arc::new(DeadlineClock::new());
-    let pending_observations = Arc::new(AtomicUsize::new(0));
+    let pending_observations = Arc::new(Atomic::<usize>::new(0));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(DeadlineYieldRepositoryProvider {
@@ -952,7 +951,7 @@ fn test_managed_deadline_stops_cooperative_repository_matching() {
     let outcome = block_on(operation.wait_outcome()).unwrap();
     assert_eq!(
         1,
-        pending_observations.load(Ordering::SeqCst),
+        pending_observations.load_seq_cst(),
         "backend should yield once before timeout"
     );
     assert!(
@@ -1083,8 +1082,8 @@ fn test_user_cancel_wins_when_racing_a_managed_deadline() {
     let clock = Arc::new(DeadlineClock::new());
     let clock_source: Arc<dyn ClockSource> = clock.clone();
     let control = Arc::new(NeverWakeControl::default());
-    let reads = Arc::new(AtomicUsize::new(0));
-    let reader_drops = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::new(Atomic::<usize>::new(0));
+    let reader_drops = Arc::new(Atomic::<usize>::new(0));
     let file_system = Arc::new(
         AsyncFileSystem::from_spi(NeverWakeFileSystem::new(
             Arc::clone(&reads),
@@ -1114,10 +1113,10 @@ fn test_user_cancel_wins_when_racing_a_managed_deadline() {
         .unwrap_or_else(|failure| panic!("provider operation should be accepted: {:?}", failure.reason));
 
     let startup = Instant::now();
-    while reads.load(Ordering::SeqCst) == 0 && startup.elapsed() < Duration::from_secs(2) {
+    while reads.load_seq_cst() == 0 && startup.elapsed() < Duration::from_secs(2) {
         std::thread::yield_now();
     }
-    assert!(reads.load(Ordering::SeqCst) > 0, "provider read should be pending");
+    assert!(reads.load_seq_cst() > 0, "provider read should be pending");
     assert!(
         clock.active_registrations() > 0,
         "operation should register its deadline"
@@ -1146,7 +1145,7 @@ fn test_user_cancel_wins_when_racing_a_managed_deadline() {
     let _settlement = block_on(operation.wait_settlement());
     assert_eq!(
         1,
-        reader_drops.load(Ordering::SeqCst),
+        reader_drops.load_seq_cst(),
         "cancellation should release the reader"
     );
     assert_eq!(0, clock.active_registrations(), "stop should cancel its deadline timer");
@@ -1175,7 +1174,7 @@ fn test_operation_runtime_reject_returns_owned_input() {
 }
 
 #[derive(Debug)]
-struct PrefixClassifierProvider(Arc<AtomicUsize>);
+struct PrefixClassifierProvider(Arc<Atomic<usize>>);
 
 impl ProviderMetadata for PrefixClassifierProvider {
     fn descriptor(&self) -> ProviderDescriptor {
@@ -1194,7 +1193,7 @@ impl AsyncMediaStreamClassifierProvider for PrefixClassifierProvider {
 }
 
 #[derive(Debug)]
-struct PrefixClassifier(Arc<AtomicUsize>);
+struct PrefixClassifier(Arc<Atomic<usize>>);
 
 impl AsyncMediaStreamClassifierBackend for PrefixClassifier {
     fn classify_in<'a>(
@@ -1204,7 +1203,7 @@ impl AsyncMediaStreamClassifierBackend for PrefixClassifier {
         _options: &'a MimeOperationOptions,
     ) -> MimeFuture<'a, MediaStreamType> {
         Box::pin(async move {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             match input {
                 BorrowedMimeInput::Bytes {
                     extent: InputExtent::Prefix,
@@ -1243,7 +1242,7 @@ fn test_managed_prefix_skips_complete_media_classifier() {
     .unwrap();
     services.prepare().unwrap();
 
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let detector_registry = MimeDetectorRegistry::builtin();
     let classifier_registry = MediaStreamClassifierRegistry::builtin();
     classifier_registry
@@ -1277,7 +1276,7 @@ fn test_managed_prefix_skips_complete_media_classifier() {
         "unexpected Prefix outcome: {prefix_outcome:?}"
     );
     assert_eq!(
-        calls.load(Ordering::SeqCst),
+        calls.load_seq_cst(),
         0,
         "Prefix must skip complete-content classification"
     );
@@ -1294,7 +1293,7 @@ fn test_managed_prefix_skips_complete_media_classifier() {
             if report.mime_type.as_deref() == Some("audio/x-vorbis+ogg")
     ));
     assert_eq!(
-        calls.load(Ordering::SeqCst),
+        calls.load_seq_cst(),
         1,
         "Complete input must invoke the classifier"
     );
@@ -1314,7 +1313,7 @@ fn test_explicit_builtin_repository_selection_short_circuits_provider_reads() {
     services.prepare().unwrap();
     let registry = MimeDetectorRegistry::builtin();
     let classifier_registry = MediaStreamClassifierRegistry::builtin();
-    let classifier_calls = Arc::new(AtomicUsize::new(0));
+    let classifier_calls = Arc::new(Atomic::<usize>::new(0));
     classifier_registry
         .register_async_provider(PrefixClassifierProvider(Arc::clone(&classifier_calls)))
         .unwrap();
@@ -1326,7 +1325,7 @@ fn test_explicit_builtin_repository_selection_short_circuits_provider_reads() {
     ];
     let mut total_opens = 0;
     for selection in selections {
-        let opens = Arc::new(AtomicUsize::new(0));
+        let opens = Arc::new(Atomic::<usize>::new(0));
         let file_system = Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::clone(&opens))).unwrap());
         let runtime = MimeRuntime::builtin()
             .unwrap()
@@ -1358,12 +1357,12 @@ fn test_explicit_builtin_repository_selection_short_circuits_provider_reads() {
         assert_eq!(qubit_mime::InspectedExtent::Prefix(0), report.inspected_extent);
         assert_eq!(0, report.budget.bytes_read);
         assert_eq!(0, report.budget.staging_bytes);
-        total_opens += opens.load(Ordering::SeqCst);
+        total_opens += opens.load_seq_cst();
     }
     assert_eq!(0, total_opens, "selected repository should avoid opening the Provider");
     assert_eq!(
         0,
-        classifier_calls.load(Ordering::SeqCst),
+        classifier_calls.load_seq_cst(),
         "filename short circuit should skip classifier"
     );
 
@@ -1392,7 +1391,7 @@ fn test_managed_provider_uses_native_basename_for_filename_short_circuit() {
     let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
     let services = services(&manager, 4, Arc::new(TestExecution::default()));
     services.prepare().unwrap();
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let file_system = Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::clone(&opens))).unwrap());
     let runtime =
         MimeRuntime::new(MimeConfig::default(), Arc::new(repository)).with_execution_services(services.clone());
@@ -1418,7 +1417,7 @@ fn test_managed_provider_uses_native_basename_for_filename_short_circuit() {
     assert_eq!(qubit_mime::InspectedExtent::Prefix(0), report.inspected_extent);
     assert_eq!(
         0,
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         "filename short circuit must not read the provider path"
     );
 
@@ -1440,7 +1439,7 @@ fn test_managed_provider_uses_native_basename_for_filename_short_circuit() {
     assert_eq!(qubit_mime::InspectedExtent::Prefix(0), report.inspected_extent);
     assert_eq!(
         0,
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         "string filename matching must not open the unrelated provider"
     );
 
@@ -1472,7 +1471,7 @@ fn test_managed_provider_candidate_fallback_preserves_object_key_basename() {
     let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
     let services = services(&manager, 4, Arc::new(TestExecution::default()));
     services.prepare().unwrap();
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let file_system = Arc::new(
         AsyncFileSystem::from_spi(CountingFileSystem::with_semantics(
             Arc::clone(&opens),
@@ -1517,7 +1516,7 @@ fn test_managed_provider_candidate_fallback_preserves_object_key_basename() {
 
     assert_eq!(
         3,
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         "non-short-circuit policies must read the provider"
     );
     let shutdown = services.shutdown();
@@ -1527,7 +1526,7 @@ fn test_managed_provider_candidate_fallback_preserves_object_key_basename() {
 }
 
 #[derive(Debug)]
-struct RepositoryIdCustomProvider(Arc<AtomicUsize>);
+struct RepositoryIdCustomProvider(Arc<Atomic<usize>>);
 
 impl ProviderMetadata for RepositoryIdCustomProvider {
     fn descriptor(&self) -> ProviderDescriptor {
@@ -1546,7 +1545,7 @@ impl AsyncMimeDetectorProvider for RepositoryIdCustomProvider {
 }
 
 #[derive(Debug)]
-struct RepositoryIdCustomBackend(Arc<AtomicUsize>);
+struct RepositoryIdCustomBackend(Arc<Atomic<usize>>);
 
 impl AsyncMimeDetectorBackend for RepositoryIdCustomBackend {
     fn content_requirement(&self) -> ContentRequirement {
@@ -1564,7 +1563,7 @@ impl AsyncMimeDetectorBackend for RepositoryIdCustomBackend {
         _options: &'a MimeOperationOptions,
     ) -> MimeFuture<'a, MimeCandidates> {
         Box::pin(async move {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             Ok(MimeCandidates {
                 candidates: Vec::new(),
                 inspected_extent: qubit_mime::InspectedExtent::Complete,
@@ -1576,7 +1575,7 @@ impl AsyncMimeDetectorBackend for RepositoryIdCustomBackend {
 }
 
 #[derive(Debug)]
-struct ManagedParentBudgetProvider(Arc<AtomicUsize>);
+struct ManagedParentBudgetProvider(Arc<Atomic<usize>>);
 
 impl ProviderMetadata for ManagedParentBudgetProvider {
     fn descriptor(&self) -> ProviderDescriptor {
@@ -1595,7 +1594,7 @@ impl AsyncMimeDetectorProvider for ManagedParentBudgetProvider {
 }
 
 #[derive(Debug)]
-struct ManagedParentBudgetBackend(Arc<AtomicUsize>);
+struct ManagedParentBudgetBackend(Arc<Atomic<usize>>);
 
 impl AsyncMimeDetectorBackend for ManagedParentBudgetBackend {
     fn content_requirement(&self) -> ContentRequirement {
@@ -1617,7 +1616,7 @@ impl AsyncMimeDetectorBackend for ManagedParentBudgetBackend {
         _options: &'a MimeOperationOptions,
     ) -> MimeFuture<'a, MimeCandidates> {
         Box::pin(async move {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             let BorrowedMimeInput::ManagedProvider { session, .. } = input else {
                 panic!("managed parent-budget backend must receive a metered session")
             };
@@ -1645,7 +1644,7 @@ fn test_custom_provider_using_repository_id_does_not_get_repository_short_circui
     let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
     let services = services(&manager, 2, Arc::new(TestExecution::default()));
     services.prepare().unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let provider_calls = Arc::new(Atomic::<usize>::new(0));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(RepositoryIdCustomProvider(Arc::clone(&provider_calls)))
@@ -1656,7 +1655,7 @@ fn test_custom_provider_using_repository_id_does_not_get_repository_short_circui
         .with_async_provider_selection(&registry, &qubit_spi::ProviderSelection::named("repository").unwrap())
         .unwrap();
     let file_system =
-        Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::new(AtomicUsize::new(0)))).unwrap());
+        Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::new(Atomic::<usize>::new(0)))).unwrap());
     let mut operation = runtime
         .try_submit_detection(
             OwnedMimeInput::Provider {
@@ -1678,7 +1677,7 @@ fn test_custom_provider_using_repository_id_does_not_get_repository_short_circui
         report.mime_type.as_deref(),
         "custom result must not use the bundled filename match"
     );
-    assert_eq!(1, provider_calls.load(Ordering::SeqCst), "custom backend must execute");
+    assert_eq!(1, provider_calls.load_seq_cst(), "custom backend must execute");
 
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -1726,8 +1725,8 @@ fn test_operation_runtime_group_shutdown_keeps_other_group() {
     assert!(block_on(repeated.wait_services_settled()).unwrap().services_stopped);
     assert!(repeated.stop_services().unwrap().services_stopped);
     assert!(block_on(repeated.wait_group_shutdown()).is_ok());
-    assert_eq!(port.prepared.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(port.shutdowns.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(port.prepared.load_seq_cst(), 1);
+    assert_eq!(port.shutdowns.load_seq_cst(), 1);
 
     let side_group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
     assert!(side_group.try_submit(Default::default(), |_| Ok::<_, ()>(())).is_ok());
@@ -1742,8 +1741,8 @@ fn test_operation_runtime_group_resource_cleanup_precedes_port_shutdown() {
 
     #[derive(Debug)]
     struct CleanupPort {
-        stopped: std::sync::atomic::AtomicBool,
-        shutdowns: AtomicUsize,
+        stopped: Atomic<bool>,
+        shutdowns: Atomic<usize>,
     }
 
     impl qubit_mime::MimeExecutionPort for CleanupPort {
@@ -1755,7 +1754,7 @@ fn test_operation_runtime_group_resource_cleanup_precedes_port_shutdown() {
             &self,
             job: Box<dyn FnOnce() + Send + 'static>,
         ) -> Result<(), Box<dyn FnOnce() + Send + 'static>> {
-            if self.stopped.load(Ordering::SeqCst) {
+            if self.stopped.load_seq_cst() {
                 return Err(job);
             }
             job();
@@ -1763,8 +1762,8 @@ fn test_operation_runtime_group_resource_cleanup_precedes_port_shutdown() {
         }
 
         fn shutdown(&self) -> Result<(), MimeError> {
-            self.shutdowns.fetch_add(1, Ordering::SeqCst);
-            self.stopped.store(true, Ordering::SeqCst);
+            self.shutdowns.seq_cst().fetch_add(1);
+            self.stopped.store_seq_cst(true);
             Ok(())
         }
     }
@@ -1794,8 +1793,8 @@ fn test_operation_runtime_group_resource_cleanup_precedes_port_shutdown() {
     let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
     let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
     let port = Arc::new(CleanupPort {
-        stopped: std::sync::atomic::AtomicBool::new(false),
-        shutdowns: AtomicUsize::new(0),
+        stopped: Atomic::<bool>::new(false),
+        shutdowns: Atomic::<usize>::new(0),
     });
     let services = MimeExecutionServices::new(manager, group.clone(), port.clone(), 1024).unwrap();
     services.prepare().unwrap();
@@ -1821,7 +1820,7 @@ fn test_operation_runtime_group_resource_cleanup_precedes_port_shutdown() {
     entered_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("group Drain should dispatch managed-resource cleanup");
-    assert_eq!(0, port.shutdowns.load(Ordering::SeqCst));
+    assert_eq!(0, port.shutdowns.load_seq_cst());
     assert_eq!(1, group.snapshot().service_resource_scopes);
     let stop_result = stop_result_rx.recv_timeout(Duration::from_secs(2));
     release_tx.send(()).unwrap();
@@ -1831,7 +1830,7 @@ fn test_operation_runtime_group_resource_cleanup_precedes_port_shutdown() {
         Err(MimeError::OperationShutdownPending)
     ));
     assert!(shutdown.snapshot().group.is_some());
-    assert_eq!(0, port.shutdowns.load(Ordering::SeqCst));
+    assert_eq!(0, port.shutdowns.load_seq_cst());
     drop(scope);
     let settle_deadline = std::time::Instant::now() + Duration::from_secs(2);
     while group.snapshot().service_resource_scopes != 0 && std::time::Instant::now() < settle_deadline {
@@ -1839,7 +1838,7 @@ fn test_operation_runtime_group_resource_cleanup_precedes_port_shutdown() {
     }
     assert_eq!(0, group.snapshot().service_resource_scopes);
     assert!(shutdown.stop_services().unwrap().services_stopped);
-    assert_eq!(1, port.shutdowns.load(Ordering::SeqCst));
+    assert_eq!(1, port.shutdowns.load_seq_cst());
     assert!(block_on(shutdown.wait_group_shutdown()).is_ok());
 }
 
@@ -1866,13 +1865,13 @@ fn test_operation_runtime_constructor_validates_group_manager_binding() {
 fn test_operation_runtime_prepare_retries_after_failure_and_rejects_after_shutdown() {
     #[derive(Debug, Default)]
     struct RetryPreparePort {
-        prepares: AtomicUsize,
-        shutdowns: AtomicUsize,
+        prepares: Atomic<usize>,
+        shutdowns: Atomic<usize>,
     }
 
     impl qubit_mime::MimeExecutionPort for RetryPreparePort {
         fn prepare(&self) -> Result<(), qubit_mime::MimeError> {
-            if self.prepares.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.prepares.seq_cst().fetch_add(1) == 0 {
                 Err(qubit_mime::MimeError::InvalidOperationBudget)
             } else {
                 Ok(())
@@ -1880,7 +1879,7 @@ fn test_operation_runtime_prepare_retries_after_failure_and_rejects_after_shutdo
         }
 
         fn shutdown(&self) -> Result<(), qubit_mime::MimeError> {
-            self.shutdowns.fetch_add(1, Ordering::SeqCst);
+            self.shutdowns.seq_cst().fetch_add(1);
             Ok(())
         }
     }
@@ -1899,7 +1898,7 @@ fn test_operation_runtime_prepare_retries_after_failure_and_rejects_after_shutdo
         .prepare()
         .expect("prepare should retry after the failed attempt");
     services.prepare().expect("prepare should be idempotent while running");
-    assert_eq!(2, port.prepares.load(Ordering::SeqCst));
+    assert_eq!(2, port.prepares.load_seq_cst());
 
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -1908,7 +1907,7 @@ fn test_operation_runtime_prepare_retries_after_failure_and_rejects_after_shutdo
         services.prepare(),
         Err(qubit_mime::MimeError::ExecutionServicesRequired)
     ));
-    assert_eq!(1, port.shutdowns.load(Ordering::SeqCst));
+    assert_eq!(1, port.shutdowns.load_seq_cst());
     let _report = block_on(shutdown.wait_group_shutdown()).unwrap();
 }
 
@@ -1982,7 +1981,7 @@ fn test_operation_runtime_shutdown_waits_for_accepted_work() {
         group.active_operations > 0,
         "typed handle keeps group shutdown observable as pending"
     );
-    assert_eq!(port.shutdowns.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(port.shutdowns.load_seq_cst(), 1);
 
     let _outcome = block_on(handle.wait_outcome()).unwrap();
     let complete = block_on(shutdown.wait_group_shutdown()).unwrap();
@@ -2098,7 +2097,7 @@ fn test_operation_runtime_drain_accepts_external_parent_child_until_stop_freezes
         shutdown.stop_services(),
         Err(MimeError::OperationShutdownPending)
     ));
-    assert_eq!(0, port.shutdowns.load(Ordering::SeqCst));
+    assert_eq!(0, port.shutdowns.load_seq_cst());
 
     submit_second_tx.send(()).unwrap();
     assert!(second_rejected_rx.recv().unwrap());
@@ -2111,7 +2110,7 @@ fn test_operation_runtime_drain_accepts_external_parent_child_until_stop_freezes
 
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
     assert!(shutdown.stop_services().unwrap().services_stopped);
-    assert_eq!(1, port.shutdowns.load(Ordering::SeqCst));
+    assert_eq!(1, port.shutdowns.load_seq_cst());
     let report = block_on(shutdown.wait_group_shutdown()).unwrap();
     assert_eq!(0, report.snapshot.active_operations);
     assert_eq!(0, report.snapshot.queued_operations);
@@ -2448,7 +2447,7 @@ fn test_operation_runtime_sync_rejects_provider_and_returns_original_input() {
     let runtime = MimeRuntime::builtin()
         .unwrap()
         .with_execution_services(services.clone());
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let file_system = Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::clone(&opens))).unwrap());
     let expected_file_system = Arc::clone(&file_system);
     let expected_path = Path::parse("/document.pdf").unwrap();
@@ -2483,7 +2482,7 @@ fn test_operation_runtime_sync_rejects_provider_and_returns_original_input() {
     ));
     assert_eq!(
         0,
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         "rejected provider input must not be read"
     );
     let shutdown = services.shutdown();
@@ -2652,7 +2651,7 @@ fn test_repository_prefer_filename_short_circuits_owned_bytes_and_provider() {
     );
     assert_eq!(non_ascii_report.budget.bytes_read, 0);
 
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let fs = Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::clone(&opens))).unwrap());
     let mut provider = runtime
         .try_submit_detection(
@@ -2675,7 +2674,7 @@ fn test_repository_prefer_filename_short_circuits_owned_bytes_and_provider() {
     assert_eq!(provider_report.budget.owned_bytes, 0);
     assert_eq!(provider_report.budget.bytes_read, 0);
     assert_eq!(provider_report.budget.staging_bytes, 0);
-    assert_eq!(opens.load(Ordering::SeqCst), 0, "provider must not be opened");
+    assert_eq!(opens.load_seq_cst(), 0, "provider must not be opened");
 
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -2697,7 +2696,7 @@ fn test_managed_filename_short_circuit_is_admitted_when_parent_resources_are_ful
     let runtime = MimeRuntime::builtin()
         .unwrap()
         .with_execution_services(services.clone());
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let runtime_body = runtime.clone();
     let opens_body = Arc::clone(&opens);
     let parent_options = qubit_operation::OperationOptions {
@@ -2740,7 +2739,7 @@ fn test_managed_filename_short_circuit_is_admitted_when_parent_resources_are_ful
     assert_eq!(Some("application/pdf"), report.mime_type.as_deref());
     assert_eq!(qubit_mime::InspectedExtent::Prefix(0), report.inspected_extent);
     assert_eq!(0, report.budget.bytes_read);
-    assert_eq!(0, opens.load(Ordering::SeqCst), "provider input must not be opened");
+    assert_eq!(0, opens.load_seq_cst(), "provider input must not be opened");
 
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -2853,7 +2852,7 @@ fn test_operation_runtime_parallel_children_share_actual_read_budget() {
     let runtime = MimeRuntime::builtin()
         .unwrap()
         .with_execution_services(services.clone());
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let opens_body = Arc::clone(&opens);
     let child_slot = Arc::new(std::sync::Mutex::new(Vec::new()));
     let child_slot_body = Arc::clone(&child_slot);
@@ -2914,7 +2913,7 @@ fn test_operation_runtime_parallel_children_share_actual_read_budget() {
     assert_eq!(reports[0].budget.bytes_read, 4);
     assert_eq!(reports[0].budget.owned_bytes, 4);
     assert_eq!(
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         1,
         "the rejected cumulative read must not reach the provider"
     );
@@ -2940,7 +2939,7 @@ fn test_sequential_mime_children_keep_external_parent_read_budget() {
     let runtime = MimeRuntime::builtin()
         .unwrap()
         .with_execution_services(services.clone());
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let opens_body = Arc::clone(&opens);
     let parent_options = qubit_operation::OperationOptions {
         child_failure_policy: ChildFailurePolicy::ContinueSiblings,
@@ -3001,7 +3000,7 @@ fn test_sequential_mime_children_keep_external_parent_read_budget() {
     assert!(second_rejected_by_budget);
     assert_eq!(
         1,
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         "the second child must be stopped by the shared budget before opening its provider"
     );
 
@@ -3024,7 +3023,7 @@ fn test_managed_provider_sibling_children_share_external_parent_read_budget() {
         qubit_mime::MimeExecutionServices::new(manager.clone(), group, Arc::new(TestExecution::default()), 4).unwrap();
     services.prepare().unwrap();
 
-    let backend_calls = Arc::new(AtomicUsize::new(0));
+    let backend_calls = Arc::new(Atomic::<usize>::new(0));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(ManagedParentBudgetProvider(Arc::clone(&backend_calls)))
@@ -3038,8 +3037,8 @@ fn test_managed_provider_sibling_children_share_external_parent_read_budget() {
         )
         .unwrap();
 
-    let opens = Arc::new(AtomicUsize::new(0));
-    let transferred = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
+    let transferred = Arc::new(Atomic::<usize>::new(0));
     let parent_runtime = runtime.clone();
     let opens_body = Arc::clone(&opens);
     let transferred_body = Arc::clone(&transferred);
@@ -3154,24 +3153,24 @@ fn test_managed_provider_sibling_children_share_external_parent_read_budget() {
     assert_eq!(1, budget_failures);
     assert_eq!(
         2,
-        backend_calls.load(Ordering::SeqCst),
+        backend_calls.load_seq_cst(),
         "both admitted children reach the extension backend"
     );
     assert_eq!(
         2,
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         "each admitted child opens its selected provider once"
     );
     assert_eq!(
         4,
-        transferred.load(Ordering::SeqCst),
+        transferred.load_seq_cst(),
         "the shared parent budget allows only four delivered bytes"
     );
     assert_eq!(
         4, reported_bytes,
         "the successful child report accounts for all delivered bytes"
     );
-    assert_eq!(transferred.load(Ordering::SeqCst) as u64, reported_bytes);
+    assert_eq!(transferred.load_seq_cst() as u64, reported_bytes);
 
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
@@ -3191,7 +3190,7 @@ fn test_managed_provider_child_admission_rejection_returns_original_input() {
         qubit_mime::MimeExecutionServices::new(manager.clone(), group, Arc::new(TestExecution::default()), 4).unwrap();
     services.prepare().unwrap();
 
-    let backend_calls = Arc::new(AtomicUsize::new(0));
+    let backend_calls = Arc::new(Atomic::<usize>::new(0));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(ManagedParentBudgetProvider(Arc::clone(&backend_calls)))
@@ -3205,7 +3204,7 @@ fn test_managed_provider_child_admission_rejection_returns_original_input() {
         )
         .unwrap();
 
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let file_system = Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::clone(&opens))).unwrap());
     let input_path = Path::parse("/document.pdf").unwrap();
     let parent_runtime = runtime.clone();
@@ -3253,10 +3252,10 @@ fn test_managed_provider_child_admission_rejection_returns_original_input() {
         input_returned,
         "rejection must return the original provider filesystem and path"
     );
-    assert_eq!(0, opens.load(Ordering::SeqCst), "rejected input must never be opened");
+    assert_eq!(0, opens.load_seq_cst(), "rejected input must never be opened");
     assert_eq!(
         0,
-        backend_calls.load(Ordering::SeqCst),
+        backend_calls.load_seq_cst(),
         "rejected input must never reach the backend"
     );
 
@@ -3277,7 +3276,7 @@ fn test_external_parent_read_budget_binding_failures_return_input() {
     let services = qubit_mime::MimeExecutionServices::new(manager.clone(), group, port, 16).unwrap();
     services.prepare().unwrap();
 
-    let backend_calls = Arc::new(AtomicUsize::new(0));
+    let backend_calls = Arc::new(Atomic::<usize>::new(0));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(ManagedParentBudgetProvider(Arc::clone(&backend_calls)))
@@ -3290,7 +3289,7 @@ fn test_external_parent_read_budget_binding_failures_return_input() {
             &qubit_spi::ProviderSelection::named("managed-parent-budget").unwrap(),
         )
         .unwrap();
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let file_system = Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::clone(&opens))).unwrap());
     let path = Path::parse("/budget-probe.unmatched").unwrap();
 
@@ -3387,7 +3386,7 @@ fn test_external_parent_read_budget_binding_failures_return_input() {
     let body_runtime = runtime.clone();
     let body_file_system = Arc::clone(&file_system);
     let body_path = path.clone();
-    let stopped_rejection = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped_rejection = Arc::new(Atomic::<bool>::new(false));
     let stopped_rejection_body = Arc::clone(&stopped_rejection);
     let mut stopped_parent = manager
         .as_async()
@@ -3422,21 +3421,21 @@ fn test_external_parent_read_budget_binding_failures_return_input() {
                 }
                 Ok(_) => false,
             };
-            stopped_rejection_body.store(rejected, Ordering::SeqCst);
+            stopped_rejection_body.store_seq_cst(rejected);
             Ok::<_, ()>(())
         })
         .unwrap();
     let _stopped_outcome = block_on(stopped_parent.wait_outcome()).unwrap();
     block_on(stopped_parent.wait_settlement());
-    assert!(stopped_rejection.load(Ordering::SeqCst));
+    assert!(stopped_rejection.load_seq_cst());
     assert_eq!(
         0,
-        opens.load(Ordering::SeqCst),
+        opens.load_seq_cst(),
         "rejected provider input must not be opened"
     );
     assert_eq!(
         0,
-        backend_calls.load(Ordering::SeqCst),
+        backend_calls.load_seq_cst(),
         "rejected provider input must not reach the backend"
     );
 
@@ -3534,7 +3533,7 @@ fn test_operation_runtime_independent_roots_have_independent_read_limits() {
     let runtime = MimeRuntime::builtin()
         .unwrap()
         .with_execution_services(services.clone());
-    let opens = Arc::new(AtomicUsize::new(0));
+    let opens = Arc::new(Atomic::<usize>::new(0));
     let mut handles = Vec::new();
     for _ in 0..2 {
         let fs = Arc::new(AsyncFileSystem::from_spi(CountingFileSystem::new(Arc::clone(&opens))).unwrap());
@@ -3559,7 +3558,7 @@ fn test_operation_runtime_independent_roots_have_independent_read_limits() {
         assert_eq!(report.budget.bytes_read, 4);
         assert_eq!(report.budget.owned_bytes, 4);
     }
-    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    assert_eq!(opens.load_seq_cst(), 2);
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
     let _ = shutdown.stop_services().unwrap();

@@ -7,9 +7,8 @@
 // =============================================================================
 //! Checks file-based classification, staged content, and staging limits.
 
+use qubit_atomic::Atomic;
 use std::path::Path;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_mime::FileBasedMediaStreamClassifier;
 use qubit_mime::MediaStreamClassifier;
@@ -51,7 +50,7 @@ fn test_file_based_media_stream_classifier_stages_content_to_temp_file() {
 /// Enforces a three-byte staging limit and counts file-classification calls.
 #[derive(Debug, Default)]
 struct LimitedFileOnlyClassifier {
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
 }
 
 impl FileBasedMediaStreamClassifier for LimitedFileOnlyClassifier {
@@ -61,7 +60,7 @@ impl FileBasedMediaStreamClassifier for LimitedFileOnlyClassifier {
     }
 
     fn classify_by_local_file(&self, file: &Path) -> MimeResult<MediaStreamType> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         assert!(file.is_file());
         Ok(MediaStreamType::AudioOnly)
     }
@@ -75,7 +74,7 @@ fn test_file_based_classifier_enforces_its_public_staging_limit() {
         classifier.classify_content(b"four"),
         Err(qubit_mime::MimeError::InvalidClassifierInput { .. })
     ));
-    assert_eq!(0, classifier.calls.load(Ordering::SeqCst));
+    assert_eq!(0, classifier.calls.load_seq_cst());
     assert_eq!(MediaStreamType::AudioOnly, classifier.classify_content(b"abc").unwrap());
-    assert_eq!(1, classifier.calls.load(Ordering::SeqCst));
+    assert_eq!(1, classifier.calls.load_seq_cst());
 }

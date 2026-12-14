@@ -5,12 +5,11 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -70,7 +69,7 @@ impl MediaStreamClassifier for PanicSyncClassifier {
 
 #[derive(Debug)]
 struct AsyncClassifier {
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
     result: MediaStreamType,
 }
 impl AsyncMediaStreamClassifierBackend for AsyncClassifier {
@@ -80,7 +79,7 @@ impl AsyncMediaStreamClassifierBackend for AsyncClassifier {
         _input: BorrowedMimeInput<'a>,
         _options: &'a MimeOperationOptions,
     ) -> MimeFuture<'a, MediaStreamType> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         let result = self.result;
         Box::pin(async move { Ok(result) })
     }
@@ -88,7 +87,7 @@ impl AsyncMediaStreamClassifierBackend for AsyncClassifier {
 
 fn audio_classifier() -> Arc<AsyncClassifier> {
     Arc::new(AsyncClassifier {
-        calls: AtomicUsize::new(0),
+        calls: Atomic::<usize>::new(0),
         result: MediaStreamType::AudioOnly,
     })
 }
@@ -135,7 +134,7 @@ fn test_refinement_operation_async_path_never_calls_sync_classifier() {
         OperationOutcome::Succeeded(Some(value)) => assert_eq!(value, "audio/ogg"),
         other => panic!("unexpected operation outcome: {other:?}"),
     }
-    assert_eq!(async_classifier.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(async_classifier.calls.load_seq_cst(), 1);
 }
 
 #[test]
@@ -165,7 +164,7 @@ fn test_refinement_operation_prefer_filename_fast_path_skips_classifier() {
         OperationOutcome::Succeeded(Some(value)) => assert_eq!(value, "video/ogg"),
         other => panic!("unexpected operation outcome: {other:?}"),
     }
-    assert_eq!(async_classifier.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(async_classifier.calls.load_seq_cst(), 0);
 }
 
 #[test]

@@ -7,6 +7,7 @@
 // =============================================================================
 //! Content adapters preserve reader position and declared input bounds.
 
+use qubit_atomic::Atomic;
 use std::cell::Cell;
 use std::io::Cursor;
 use std::io::Error;
@@ -17,9 +18,6 @@ use std::io::Seek;
 use std::io::SeekFrom;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_config::Config;
 use qubit_io::std_io::ReadSeek;
@@ -217,11 +215,11 @@ enum ReaderProbe {
 struct ReaderProbeBackend {
     core: MimeDetectorCore,
     probe: ReaderProbe,
-    read_calls: Arc<AtomicUsize>,
+    read_calls: Arc<Atomic<usize>>,
 }
 
 impl ReaderProbeBackend {
-    fn with_budget(probe: ReaderProbe, budget: u64, read_calls: Arc<AtomicUsize>) -> Self {
+    fn with_budget(probe: ReaderProbe, budget: u64, read_calls: Arc<Atomic<usize>>) -> Self {
         let mut config = Config::new();
         config
             .set(CONFIG_MIME_MAX_BUFFER_SIZE, budget)
@@ -257,7 +255,7 @@ impl MimeDetectorBackend for ReaderProbeBackend {
                 reader.seek(SeekFrom::Start(0))?;
                 let mut sample = [0_u8; 3];
                 let count = reader.read(&mut sample)?;
-                self.read_calls.fetch_add(1, Ordering::SeqCst);
+                self.read_calls.seq_cst().fetch_add(1);
                 assert_eq!(&sample[..count], b"PDF");
                 Ok((vec!["application/pdf".to_owned()], Vec::new()))
             }
@@ -302,7 +300,7 @@ impl MimeDetectorBackend for ReaderProbeBackend {
 
 #[test]
 fn test_adapter_complete_sampling_and_seek_window_contract() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let adapter = MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(
         ReaderProbe::Sample,
         3,
@@ -315,7 +313,7 @@ fn test_adapter_complete_sampling_and_seek_window_contract() {
     reader.cursor.set_position(4);
     assert_eq!(adapter.detect_reader(&mut reader).unwrap(), ["application/pdf"]);
     assert_eq!(
-        calls.load(Ordering::SeqCst),
+        calls.load_seq_cst(),
         1,
         "random-access Complete hook samples without whole-resource buffering"
     );
@@ -325,7 +323,7 @@ fn test_adapter_complete_sampling_and_seek_window_contract() {
     let valid = MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(
         ReaderProbe::SeekValid,
         3,
-        Arc::new(AtomicUsize::new(0)),
+        Arc::new(Atomic::<usize>::new(0)),
     ));
     let mut reader = Cursor::new(b"skipabcdef".to_vec());
     reader.set_position(4);
@@ -335,7 +333,7 @@ fn test_adapter_complete_sampling_and_seek_window_contract() {
     let end_preserved = MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(
         ReaderProbe::EndInvalidPreservesPosition,
         3,
-        Arc::new(AtomicUsize::new(0)),
+        Arc::new(Atomic::<usize>::new(0)),
     ));
     let mut reader = Cursor::new(b"skipabcdef".to_vec());
     reader.set_position(4);
@@ -351,7 +349,7 @@ fn test_adapter_restores_after_view_and_hook_errors() {
         ReaderProbe::FailAfterSeek,
     ] {
         let adapter =
-            MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(probe, 3, Arc::new(AtomicUsize::new(0))));
+            MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(probe, 3, Arc::new(Atomic::<usize>::new(0))));
         let mut reader = Cursor::new(b"skipabcdef".to_vec());
         reader.set_position(4);
         assert!(adapter.detect_reader(&mut reader).is_err());
@@ -387,7 +385,7 @@ fn test_adapter_restore_error_takes_priority_over_hook_error() {
     let adapter = MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(
         ReaderProbe::ReadThenFail,
         3,
-        Arc::new(AtomicUsize::new(0)),
+        Arc::new(Atomic::<usize>::new(0)),
     ));
     let mut reader = RestoreFailReader {
         cursor: Cursor::new(b"skipabcdef".to_vec()),
@@ -551,7 +549,7 @@ fn test_reader_budget_and_complete_boundary_probe() {
 }
 
 #[derive(Debug)]
-struct DetectFails(Arc<AtomicU64>);
+struct DetectFails(Arc<Atomic<u64>>);
 
 impl MimeContentBackend for DetectFails {
     fn content_requirement(&self) -> ContentRequirement {
@@ -559,7 +557,7 @@ impl MimeContentBackend for DetectFails {
     }
     fn detect_bytes(&self, _bytes: &[u8]) -> MimeResult<Vec<String>> {
         assert_eq!(
-            self.0.load(Ordering::SeqCst),
+            self.0.load_seq_cst(),
             0,
             "detect_bytes must run after reader restoration"
         );
@@ -569,23 +567,23 @@ impl MimeContentBackend for DetectFails {
 
 #[test]
 fn test_detect_error_occurs_after_position_is_restored() {
-    let position = Arc::new(AtomicU64::new(0));
+    let position = Arc::new(Atomic::<u64>::new(0));
     let mut reader = PositionReader::new(b"abc", Arc::clone(&position));
     assert!(matches!(
         DetectFails(Arc::clone(&position)).detect_reader(&mut reader),
         Err(MimeError::CompleteContentRequired)
     ));
-    assert_eq!(position.load(Ordering::SeqCst), 0);
+    assert_eq!(position.load_seq_cst(), 0);
 }
 
 #[derive(Debug)]
 struct PositionReader {
     cursor: Cursor<Vec<u8>>,
-    position: Arc<AtomicU64>,
+    position: Arc<Atomic<u64>>,
 }
 
 impl PositionReader {
-    fn new(bytes: &[u8], position: Arc<AtomicU64>) -> Self {
+    fn new(bytes: &[u8], position: Arc<Atomic<u64>>) -> Self {
         Self {
             cursor: Cursor::new(bytes.to_vec()),
             position,
@@ -595,14 +593,14 @@ impl PositionReader {
 impl Read for PositionReader {
     fn read(&mut self, out: &mut [u8]) -> Result<usize> {
         let count = self.cursor.read(out)?;
-        self.position.store(self.cursor.position(), Ordering::SeqCst);
+        self.position.store_seq_cst(self.cursor.position());
         Ok(count)
     }
 }
 impl Seek for PositionReader {
     fn seek(&mut self, from: SeekFrom) -> Result<u64> {
         let position = self.cursor.seek(from)?;
-        self.position.store(position, Ordering::SeqCst);
+        self.position.store_seq_cst(position);
         Ok(position)
     }
 }

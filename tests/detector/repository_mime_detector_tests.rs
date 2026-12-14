@@ -7,6 +7,7 @@
 // =============================================================================
 //! Tests for the repository-backed MIME detector.
 
+use qubit_atomic::Atomic;
 use std::io::Cursor;
 use std::io::Error;
 use std::io::Read;
@@ -15,8 +16,6 @@ use std::io::Seek;
 use std::io::SeekFrom;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_config::Config;
 use qubit_io::Output;
@@ -37,17 +36,17 @@ use qubit_mime::RepositoryMimeDetector;
 
 #[derive(Debug)]
 struct CountingAudioClassifier {
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
 }
 
 impl MediaStreamClassifier for CountingAudioClassifier {
     fn classify_file(&self, _file: &Path) -> MimeResult<MediaStreamType> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         Ok(MediaStreamType::AudioOnly)
     }
 
     fn classify_reader(&self, _reader: &mut dyn Read) -> MimeResult<MediaStreamType> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         Ok(MediaStreamType::AudioOnly)
     }
 }
@@ -214,7 +213,7 @@ fn test_prefix_and_complete_content_have_distinct_classifier_scopes() {
         .set(CONFIG_MIME_ENABLE_PRECISE_DETECTION, true)
         .expect("precise detection should be configurable");
     let config = MimeConfig::from_config(&source).expect("MIME config should parse");
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let mut detector = RepositoryMimeDetector::from_mime_config(config.clone());
     detector
         .core_mut()
@@ -229,7 +228,7 @@ fn test_prefix_and_complete_content_have_distinct_classifier_scopes() {
             .detect_prefix(webm, Some("sample.webm"), MimeDetectionPolicy::VerifyContent)
             .expect("prefix detection should succeed"),
     );
-    assert_eq!(0, calls.load(Ordering::SeqCst), "prefix must skip classifier");
+    assert_eq!(0, calls.load_seq_cst(), "prefix must skip classifier");
 
     assert_eq!(
         Some("audio/webm".to_owned()),
@@ -237,7 +236,7 @@ fn test_prefix_and_complete_content_have_distinct_classifier_scopes() {
             .detect_bytes(webm, Some("sample.webm"), MimeDetectionPolicy::VerifyContent)
             .expect("complete-content detection should succeed"),
     );
-    assert_eq!(1, calls.load(Ordering::SeqCst), "complete content should classify once");
+    assert_eq!(1, calls.load_seq_cst(), "complete content should classify once");
 
     let no_classifier = RepositoryMimeDetector::from_mime_config(config.clone());
     assert_eq!(
@@ -248,7 +247,7 @@ fn test_prefix_and_complete_content_have_distinct_classifier_scopes() {
     );
     assert_eq!(
         1,
-        calls.load(Ordering::SeqCst),
+        calls.load_seq_cst(),
         "missing classifier must not call the injected one"
     );
 
@@ -271,7 +270,7 @@ fn test_prefix_and_complete_content_have_distinct_classifier_scopes() {
     );
     assert_eq!(
         1,
-        calls.load(Ordering::SeqCst),
+        calls.load_seq_cst(),
         "disabled precise detection must skip classifier"
     );
 
@@ -281,7 +280,7 @@ fn test_prefix_and_complete_content_have_distinct_classifier_scopes() {
             .detect_bytes(webm, Some("report.pdf"), MimeDetectionPolicy::PreferFilename)
             .expect("unique filename should short-circuit content work"),
     );
-    assert_eq!(1, calls.load(Ordering::SeqCst), "unique filename must skip classifier");
+    assert_eq!(1, calls.load_seq_cst(), "unique filename must skip classifier");
 }
 
 #[test]
@@ -305,7 +304,7 @@ fn test_filename_hint_cross_platform_path_refines_public_byte_and_reader_detecti
         .set(CONFIG_MIME_AMBIGUOUS_MIME_MAPPING, "webm:video/webm,audio/webm")
         .expect("ambiguous MIME mapping should be configurable");
     let config = MimeConfig::from_config(&source).expect("MIME config should parse");
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let mut detector = RepositoryMimeDetector::with_repository_and_config(&repository, config);
     detector
         .core_mut()
@@ -321,7 +320,7 @@ fn test_filename_hint_cross_platform_path_refines_public_byte_and_reader_detecti
             .detect_bytes(content, Some(filename), MimeDetectionPolicy::VerifyContent)
             .expect("byte detection should refine the repository MIME")
     );
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
 
     let mut reader = Cursor::new(content.to_vec());
     reader.set_position(2);
@@ -331,7 +330,7 @@ fn test_filename_hint_cross_platform_path_refines_public_byte_and_reader_detecti
             .detect_reader(&mut reader, Some(filename), MimeDetectionPolicy::VerifyContent)
             .expect("reader detection should refine the repository MIME")
     );
-    assert_eq!(2, calls.load(Ordering::SeqCst));
+    assert_eq!(2, calls.load_seq_cst());
     assert_eq!(2, reader.position(), "reader position should be restored");
 }
 
