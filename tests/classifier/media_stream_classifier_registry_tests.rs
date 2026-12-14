@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
@@ -14,6 +13,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 #[cfg(unix)]
 use qubit_local_files::LocalFileSystem;
 #[cfg(unix)]
@@ -540,7 +540,8 @@ impl AsyncMediaStreamClassifierProvider for ReentrantClassifierProvider {
                 .is_ok();
             let _ = sender.send(succeeded);
         });
-        self.reentry_succeeded.store_seq_cst(receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false));
+        self.reentry_succeeded
+            .store_seq_cst(receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false));
         Err(MimeError::AsyncUnsupported)
     }
 }

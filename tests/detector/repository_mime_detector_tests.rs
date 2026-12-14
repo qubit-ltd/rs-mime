@@ -7,7 +7,6 @@
 // =============================================================================
 //! Tests for the repository-backed MIME detector.
 
-use qubit_atomic::Atomic;
 use std::io::Cursor;
 use std::io::Error;
 use std::io::Read;
@@ -17,6 +16,7 @@ use std::io::SeekFrom;
 use std::path::Path;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
 use qubit_config::Config;
 use qubit_io::Output;
 use qubit_local_files::LocalFileSystem;

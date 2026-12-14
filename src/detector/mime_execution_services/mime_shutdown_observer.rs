@@ -231,9 +231,7 @@ impl MimeShutdownObserver {
 
         self.services.execution.shutdown()?;
         let _lifecycle = self.services.lifecycle_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.services
-            .lifecycle
-            .store(MimeServiceLifecycle::Stopped as u8);
+        self.services.lifecycle.store(MimeServiceLifecycle::Stopped as u8);
         Ok(self.snapshot())
     }
 
@@ -433,7 +431,7 @@ mod tests {
     fn block_on<F: Future>(future: F) -> F::Output {
         let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
         let mut context = Context::from_waker(&waker);
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         loop {
             match future.as_mut().poll(&mut context) {
                 Poll::Ready(output) => return output,
@@ -885,7 +883,8 @@ mod tests {
         let settled = block_on(settled_future).unwrap();
         assert!(settled.operations_settled);
         // Keep the typed outcome in the caller-owned handle: settlement can
-        // complete while group drain still waits for the outcome to be released.
+        // complete while group drain still waits for the outcome to be
+        // released.
         let _ = shutdown.stop_services().unwrap();
         let mut group_shutdown = Box::pin(shutdown.wait_group_shutdown());
         let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));

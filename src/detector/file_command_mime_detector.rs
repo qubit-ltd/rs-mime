@@ -28,8 +28,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(test)]
 use qubit_atomic::Atomic;
-
 use qubit_command::Command;
 use qubit_command::CommandRunner;
 use qubit_io::std_io::ReadSeek;
@@ -791,7 +791,6 @@ mod file_operation_tests {
     use std::task::Waker;
 
     use qubit_atomic::Atomic;
-
     use qubit_fs::AsyncFileSystem;
     use qubit_fs::FsResult;
     use qubit_fs::Path as FsPath;
@@ -1968,11 +1967,7 @@ mod file_operation_tests {
             settlement.all_released(),
             "staged file cleanup must settle: {settlement:?}"
         );
-        assert_eq!(
-            3,
-            port.calls.load_seq_cst(),
-            "staging and rejected command dispatches"
-        );
+        assert_eq!(3, port.calls.load_seq_cst(), "staging and rejected command dispatches");
         assert!(port.events.lock().unwrap()[3..].contains(&"cleanup"));
         assert_eq!(0, services.staging_budget().used_bytes());
         let shutdown = services.shutdown();

@@ -608,11 +608,26 @@ mod async_catalog_recovery_tests {
         registry
             .register_async_provider(CatalogRecoveryProvider)
             .expect("catalog should accept a provider after poison recovery");
+        let provider_ids = registry.provider_ids();
+        assert!(provider_ids.iter().any(|id| id.as_str() == "ffprobe"));
         registry.seal();
         assert!(registry.is_sealed());
         let async_ids = registry.async_provider_ids();
         assert!(async_ids.iter().any(|id| id.as_str() == "ffprobe"));
         assert!(async_ids.iter().any(|id| id.as_str() == "classifier-catalog-recovery"));
+        let debug = {
+            let async_providers = registry
+                .async_providers
+                .read()
+                .unwrap_or_else(|error| error.into_inner());
+            let entry = async_providers
+                .get("classifier-catalog-recovery")
+                .expect("registered async entry");
+            format!("{entry:?}")
+        };
+        assert!(debug.contains("AsyncProviderEntry"));
+        assert!(debug.contains("classifier-catalog-recovery"));
+        assert!(!debug.contains("CatalogRecoveryProvider"));
         assert!(
             registry
                 .register_async_provider(FfprobeCommandMediaStreamClassifierProvider)

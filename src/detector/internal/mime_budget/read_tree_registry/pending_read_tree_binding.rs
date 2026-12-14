@@ -108,7 +108,8 @@ impl PendingReadTreeBinding {
                             // must keep sharing this in-memory tree even when
                             // the parent body ended before this child started.
                             // A stopped parent remains an error; ScopeEnded is
-                            // safe to detach because it cannot admit new children.
+                            // safe to detach because it cannot admit new
+                            // children.
                             drop(reservation);
                             root.select_tree_limit_before_reads(self.tree_limit);
                             *pending_state = PendingReadTreeRootState::Detached;

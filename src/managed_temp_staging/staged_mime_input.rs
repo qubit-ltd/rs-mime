@@ -10,9 +10,9 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
+
 use qubit_atomic::Atomic;
 use qubit_atomic::RmwOrder;
-
 #[cfg(test)]
 use qubit_local_files::LocalTempFile;
 use qubit_local_files::LocalTempRecovery;
@@ -124,9 +124,7 @@ impl StagedMimeInput {
         use std::io::Write;
         let mut owner = self.owner.lock().unwrap_or_else(|p| p.into_inner());
         owner.as_file_mut()?.write_all(bytes).map_err(MimeError::Io)?;
-        self.staged_bytes
-            .rmw(RmwOrder::Release)
-            .fetch_add(bytes.len() as u64);
+        self.staged_bytes.rmw(RmwOrder::Release).fetch_add(bytes.len() as u64);
         Ok(())
     }
 }

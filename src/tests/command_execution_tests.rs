@@ -146,7 +146,6 @@ mod managed_command_executor_tests {
     use std::time::Duration;
 
     use qubit_atomic::Atomic;
-
     use qubit_command::Command;
     use qubit_command::CommandRunner;
     use qubit_operation::ClockDomainId;

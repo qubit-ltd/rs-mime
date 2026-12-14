@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -15,6 +14,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_mime::AsyncMediaStreamClassifierBackend;
 use qubit_mime::AsyncMediaStreamClassifierProvider;
 use qubit_mime::AsyncMimeDetectorBackend;
@@ -705,11 +705,7 @@ fn test_managed_deadline_wakes_never_waking_provider_read_and_releases_reader() 
         "deadline should win while the provider read is pending: {outcome:?}"
     );
     let _settlement = block_on(operation.wait_settlement());
-    assert_eq!(
-        1,
-        reader_drops.load_seq_cst(),
-        "the pending reader must be released"
-    );
+    assert_eq!(1, reader_drops.load_seq_cst(), "the pending reader must be released");
     assert_eq!(
         0,
         clock.active_registrations(),
@@ -1143,11 +1139,7 @@ fn test_user_cancel_wins_when_racing_a_managed_deadline() {
         OperationOutcome::Stopped(ref report) if report.reason == StopReason::UserCancelled
     ));
     let _settlement = block_on(operation.wait_settlement());
-    assert_eq!(
-        1,
-        reader_drops.load_seq_cst(),
-        "cancellation should release the reader"
-    );
+    assert_eq!(1, reader_drops.load_seq_cst(), "cancellation should release the reader");
     assert_eq!(0, clock.active_registrations(), "stop should cancel its deadline timer");
 
     let shutdown = services.shutdown();
@@ -1292,11 +1284,7 @@ fn test_managed_prefix_skips_complete_media_classifier() {
         qubit_operation::OperationOutcome::Succeeded(ref report)
             if report.mime_type.as_deref() == Some("audio/x-vorbis+ogg")
     ));
-    assert_eq!(
-        calls.load_seq_cst(),
-        1,
-        "Complete input must invoke the classifier"
-    );
+    assert_eq!(calls.load_seq_cst(), 1, "Complete input must invoke the classifier");
 
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).is_ok());
@@ -2480,11 +2468,7 @@ fn test_operation_runtime_sync_rejects_provider_and_returns_original_input() {
         parent.wait_outcome().unwrap(),
         qubit_operation::OperationOutcome::Succeeded(true)
     ));
-    assert_eq!(
-        0,
-        opens.load_seq_cst(),
-        "rejected provider input must not be read"
-    );
+    assert_eq!(0, opens.load_seq_cst(), "rejected provider input must not be read");
     let shutdown = services.shutdown();
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
     let _ = shutdown.stop_services().unwrap();
@@ -3428,11 +3412,7 @@ fn test_external_parent_read_budget_binding_failures_return_input() {
     let _stopped_outcome = block_on(stopped_parent.wait_outcome()).unwrap();
     block_on(stopped_parent.wait_settlement());
     assert!(stopped_rejection.load_seq_cst());
-    assert_eq!(
-        0,
-        opens.load_seq_cst(),
-        "rejected provider input must not be opened"
-    );
+    assert_eq!(0, opens.load_seq_cst(), "rejected provider input must not be opened");
     assert_eq!(
         0,
         backend_calls.load_seq_cst(),

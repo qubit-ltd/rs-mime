@@ -6,13 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::process::Command;
 use std::ptr;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_mime::AsyncMimeDetectorProvider;
 use qubit_mime::ContentRequirement;
 use qubit_mime::FileCommandMimeDetectorProvider;
@@ -428,11 +428,7 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
             .collect::<Vec<_>>(),
         "async ID listing should omit aliases and deduplicate canonical providers",
     );
-    assert_eq!(
-        0,
-        creations.load_seq_cst(),
-        "registration must not construct a backend"
-    );
+    assert_eq!(0, creations.load_seq_cst(), "registration must not construct a backend");
 
     let clone = registry.clone();
     let conflicting_provider = CountedAsyncRegistryProvider {
@@ -462,11 +458,7 @@ fn test_async_registry_aliases_are_shared_by_clones_and_failed_registration_is_a
         clone.create_async_backend(&alias, &MimeConfig::default(), &services),
         Err(qubit_mime::MimeError::AsyncUnsupported),
     ));
-    assert_eq!(
-        1,
-        creations.load_seq_cst(),
-        "clone should resolve the registered alias"
-    );
+    assert_eq!(1, creations.load_seq_cst(), "clone should resolve the registered alias");
 
     let partial_id = ProviderSelection::named("partial-registration").unwrap();
     let error = registry
@@ -704,7 +696,8 @@ impl AsyncMimeDetectorProvider for ReentrantDetectorProvider {
             let succeeded = registry.register_async_provider(RepositoryMimeDetectorProvider).is_ok();
             let _ = sender.send(succeeded);
         });
-        self.reentry_succeeded.store_seq_cst(receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false));
+        self.reentry_succeeded
+            .store_seq_cst(receiver.recv_timeout(Duration::from_secs(1)).unwrap_or(false));
         Err(MimeError::AsyncUnsupported)
     }
 }

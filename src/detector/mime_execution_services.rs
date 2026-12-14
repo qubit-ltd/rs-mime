@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::Atomic;
 
+use qubit_atomic::Atomic;
 use qubit_operation::AsyncOperationGroup;
 use qubit_operation::AsyncOperationManager;
 use qubit_operation::AsyncOperationObserver;
@@ -238,8 +238,7 @@ impl MimeExecutionServices {
             let _guard = self.lifecycle_lock.lock().unwrap_or_else(|e| e.into_inner());
             let submissions = self.submission_guard();
             let close = if self.lifecycle() == MimeServiceLifecycle::NotStarted {
-                self.lifecycle
-                    .store(MimeServiceLifecycle::Running as u8);
+                self.lifecycle.store(MimeServiceLifecycle::Running as u8);
                 false
             } else if self.lifecycle() == MimeServiceLifecycle::Draining {
                 self.admission_frozen.store(true);
@@ -273,9 +272,7 @@ impl MimeExecutionServices {
                 if freeze {
                     self.admission_frozen.store(true);
                 }
-                let next = if self.lifecycle() == MimeServiceLifecycle::NotStarted
-                    && !self.preparing.load()
-                {
+                let next = if self.lifecycle() == MimeServiceLifecycle::NotStarted && !self.preparing.load() {
                     MimeServiceLifecycle::ClosedWithoutStart
                 } else {
                     MimeServiceLifecycle::Draining
@@ -390,9 +387,7 @@ impl MimeExecutionServices {
     #[inline]
     #[must_use]
     pub(in crate::detector) fn is_prepared(&self) -> bool {
-        self.lifecycle() == MimeServiceLifecycle::Running
-            && !self.top_closed.load()
-            && !self.admission_frozen.load()
+        self.lifecycle() == MimeServiceLifecycle::Running && !self.top_closed.load() && !self.admission_frozen.load()
     }
     /// Returns whether child submissions can still be accepted.
     #[inline]
@@ -978,7 +973,7 @@ mod tests {
 
         let panicking_waker = Waker::from(Arc::new(PanickingWake));
         let mut panicking_context = Context::from_waker(&panicking_waker);
-        let mut panicking_waiter = Box::pin(services.admissions_settled());
+        let mut panicking_waiter = std::pin::pin!(services.admissions_settled());
         assert!(panicking_waiter.as_mut().poll(&mut panicking_context).is_pending());
 
         let normal_wake = Arc::new(WakerProbe {
@@ -992,7 +987,7 @@ mod tests {
         });
         let normal_waker = normal_wake.waker();
         let mut normal_context = Context::from_waker(&normal_waker);
-        let mut normal_waiter = Box::pin(services.admissions_settled());
+        let mut normal_waiter = std::pin::pin!(services.admissions_settled());
         assert!(normal_waiter.as_mut().poll(&mut normal_context).is_pending());
 
         resume_tx.send(()).expect("submitter should still be waiting");
@@ -1690,21 +1685,13 @@ mod tests {
         services.prepare().unwrap();
         assert!(services.is_prepared());
         services.prepare().unwrap();
-        assert_eq!(
-            2,
-            port.0.load_seq_cst(),
-            "prepared state does not restart the port"
-        );
+        assert_eq!(2, port.0.load_seq_cst(), "prepared state does not restart the port");
 
         let shutdown = services.shutdown();
         let _ = block_on(shutdown.wait_services_settled()).unwrap();
         let _ = shutdown.stop_services().unwrap();
         assert!(matches!(services.prepare(), Err(MimeError::ExecutionServicesRequired)));
-        assert_eq!(
-            2,
-            port.0.load_seq_cst(),
-            "stopped services cannot prepare again"
-        );
+        assert_eq!(2, port.0.load_seq_cst(), "stopped services cannot prepare again");
     }
 
     #[test]

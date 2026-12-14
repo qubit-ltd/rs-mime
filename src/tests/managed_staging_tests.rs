@@ -12,14 +12,14 @@ use std::future::Future;
 use std::io::Write;
 use std::pin::Pin;
 use std::sync::Arc;
-use qubit_atomic::Atomic;
 use std::sync::Barrier;
-use qubit_atomic::RmwOrder;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
+use qubit_atomic::RmwOrder;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FsResult;
 use qubit_fs::Path as FsPath;
@@ -992,11 +992,7 @@ fn test_metered_open_rejects_stopped_and_expired_context_before_provider_io() {
                 ))
             };
             assert!(result.is_err());
-            assert_eq!(
-                0,
-                opens.load_seq_cst(),
-                "stopped/expired open must not call Provider"
-            );
+            assert_eq!(0, opens.load_seq_cst(), "stopped/expired open must not call Provider");
             let shutdown = services.shutdown();
             let _ = block_on(shutdown.wait_services_settled()).unwrap();
             let _ = shutdown.stop_services().unwrap();

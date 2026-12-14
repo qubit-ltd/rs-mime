@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 #[cfg(test)]
 use qubit_atomic::Atomic;
-
 use qubit_command::CommandError;
 use qubit_operation::AsyncOperationHandle;
 use qubit_operation::ChildRequirement;

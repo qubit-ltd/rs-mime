@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.100.1"
 
 [dependencies]
+qubit-atomic = { version = "0.19", path = "../../../../rs-atomic" }
 qubit-mime = { version = "^0.22", path = "../../.." }
 qubit-fs = { version = "^0.4", path = "../../../../rs-fs", default-features = false, features = ["async"] }
 qubit-io = "^0.19.6"

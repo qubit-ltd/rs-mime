@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,6 +16,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_mime::AsyncMediaStreamClassifierBackend;
 use qubit_mime::AsyncMediaStreamClassifierProvider;
 use qubit_mime::AsyncMimeDetectorBackend;
@@ -1565,7 +1565,11 @@ fn block_on<F: Future>(future: F) -> F::Output {
 #[test]
 fn test_operation_provider_registration_is_pure() {
     let registry = MimeDetectorRegistry::default();
-    let counts = Arc::new([Atomic::<usize>::new(0), Atomic::<usize>::new(0), Atomic::<usize>::new(0)]);
+    let counts = Arc::new([
+        Atomic::<usize>::new(0),
+        Atomic::<usize>::new(0),
+        Atomic::<usize>::new(0),
+    ]);
     registry.register(CountedProvider(Arc::clone(&counts))).unwrap();
     let _resolved = registry.resolve().unwrap();
     assert_eq!(registry.provider_ids().len(), 1);

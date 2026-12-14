@@ -507,9 +507,10 @@ async fn detect_inner(request: MimeSubmission) -> MimeResult<MimeDetectionReport
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::Mutex;
+
+    use qubit_atomic::Atomic;
 
     use super::ProviderReadPlan;
     use super::cell;

@@ -7,11 +7,11 @@
 // =============================================================================
 //! Minimal filesystem provider used by path-prefix detector integration tests.
 
-use qubit_atomic::Atomic;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use qubit_atomic::Atomic;
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
 use qubit_fs::error::FsErrorKind;

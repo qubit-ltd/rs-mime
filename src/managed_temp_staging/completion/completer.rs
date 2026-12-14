@@ -70,7 +70,7 @@ mod tests {
         assert!(poisoner.join().is_err());
 
         sender.complete(27);
-        let mut receiver = Box::pin(receiver);
+        let mut receiver = std::pin::pin!(receiver);
         let mut context = Context::from_waker(std::task::Waker::noop());
         assert!(matches!(receiver.as_mut().poll(&mut context), Poll::Ready(27)));
     }
@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn test_panicking_completion_wake_does_not_interrupt_published_value() {
         let (sender, receiver) = completion_pair::<u8>();
-        let mut receiver = Box::pin(receiver);
+        let mut receiver = std::pin::pin!(receiver);
         let waker = std::task::Waker::from(Arc::new(PanicWake));
         let mut context = Context::from_waker(&waker);
         assert!(receiver.as_mut().poll(&mut context).is_pending());

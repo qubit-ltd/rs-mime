@@ -5,7 +5,6 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::io::Read;
 use std::path::Path;
@@ -15,6 +14,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_mime::AsyncMediaStreamClassifierBackend;
 use qubit_mime::AsyncMediaStreamClassifierProvider;
 use qubit_mime::BorrowedMimeInput;

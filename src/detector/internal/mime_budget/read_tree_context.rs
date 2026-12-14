@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::fmt;
 use std::mem::take;
 use std::ptr::eq;
@@ -15,6 +14,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
 
+use qubit_atomic::Atomic;
 use qubit_operation::OperationId;
 use qubit_operation::OperationResourceAuthority;
 

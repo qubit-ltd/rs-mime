@@ -150,8 +150,7 @@ mod tests {
     impl Wake for ReenterSignalWake {
         fn wake(self: Arc<Self>) {
             let signal = self.signal.upgrade().expect("signal remains alive");
-            self.lock_was_free
-                .store_seq_cst(signal.state.try_lock().is_ok());
+            self.lock_was_free.store_seq_cst(signal.state.try_lock().is_ok());
         }
     }
 

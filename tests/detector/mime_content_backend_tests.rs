@@ -7,7 +7,6 @@
 // =============================================================================
 //! Content adapters preserve reader position and declared input bounds.
 
-use qubit_atomic::Atomic;
 use std::cell::Cell;
 use std::io::Cursor;
 use std::io::Error;
@@ -19,6 +18,7 @@ use std::io::SeekFrom;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
 use qubit_config::Config;
 use qubit_io::std_io::ReadSeek;
 use qubit_mime::CONFIG_MIME_MAX_BUFFER_SIZE;
@@ -348,8 +348,11 @@ fn test_adapter_restores_after_view_and_hook_errors() {
         ReaderProbe::Overflow,
         ReaderProbe::FailAfterSeek,
     ] {
-        let adapter =
-            MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(probe, 3, Arc::new(Atomic::<usize>::new(0))));
+        let adapter = MimeDetectorAdapter::new(ReaderProbeBackend::with_budget(
+            probe,
+            3,
+            Arc::new(Atomic::<usize>::new(0)),
+        ));
         let mut reader = Cursor::new(b"skipabcdef".to_vec());
         reader.set_position(4);
         assert!(adapter.detect_reader(&mut reader).is_err());

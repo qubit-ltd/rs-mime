@@ -6,12 +6,12 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::io::Cursor;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
 use qubit_config::Config;
 use qubit_mime::CONFIG_MEDIA_STREAM_CLASSIFIER_DEFAULT;
 use qubit_mime::CONFIG_MIME_AMBIGUOUS_MIME_MAPPING;

@@ -6,8 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::RmwOrder;
 use std::sync::Arc;
+
+use qubit_atomic::RmwOrder;
 
 use super::ReadScopeBudget;
 use super::ReadTreeBudget;

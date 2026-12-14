@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::io::Cursor;
 use std::io::Read;
@@ -19,6 +18,7 @@ use std::task::RawWaker;
 use std::task::RawWakerVTable;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_config::Config;
 use qubit_fs::AsyncFileSystem;
 use qubit_fs::FileSystem;
@@ -732,11 +732,7 @@ fn test_async_prefix_complete_default_and_custom_hook_contract() {
     let error = run_ready(CompleteBackend.detect_async_path(&filesystem, &path, 5, MimeDetectionPolicy::VerifyContent))
         .expect_err("complete backend default must reject bounded reads");
     assert!(matches!(error, MimeError::CompleteContentRequired));
-    assert_eq!(
-        0,
-        opens.load_relaxed(),
-        "complete default must reject before open"
-    );
+    assert_eq!(0, opens.load_relaxed(), "complete default must reject before open");
     assert_eq!(
         Some("application/x-custom-complete".to_owned()),
         run_ready(CustomCompleteBackend.detect_async_path(&filesystem, &path, 5, MimeDetectionPolicy::VerifyContent,))
@@ -804,11 +800,7 @@ fn test_prefix_paths_skip_classifier_but_complete_content_uses_it() {
             .detect(b"complete", Some("movie.webm"), MimeDetectionPolicy::Freedesktop)
             .expect("complete-content detection should succeed"),
     );
-    assert_eq!(
-        1,
-        calls.load_relaxed(),
-        "complete-content detect should classify once"
-    );
+    assert_eq!(1, calls.load_relaxed(), "complete-content detect should classify once");
 
     let sync_spi = PrefixFileSystemSpi::hierarchical(b"prefix".to_vec());
     let sync_fs = FileSystem::from_spi(sync_spi).expect("sync filesystem fixture");

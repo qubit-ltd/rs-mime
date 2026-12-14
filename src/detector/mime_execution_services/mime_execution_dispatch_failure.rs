@@ -46,7 +46,6 @@ impl MimeExecutionDispatchFailure {
     ///
     /// # Returns
     /// The owned job that the execution port did not accept.
-    #[must_use]
     pub fn into_job(self) -> Box<dyn FnOnce() + Send + 'static> {
         self.job
     }

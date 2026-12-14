@@ -9,12 +9,12 @@
 
 use std::io::Error;
 use std::sync::Arc;
-use qubit_atomic::Atomic;
-use qubit_atomic::RmwOrder;
 #[cfg(test)]
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
+use qubit_atomic::Atomic;
+use qubit_atomic::RmwOrder;
 use qubit_operation::AsyncCleanup;
 use qubit_operation::CleanupContext;
 use qubit_operation::CleanupFuture;
@@ -233,8 +233,6 @@ mod tests {
     use std::pin;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use qubit_atomic::Atomic;
-    use qubit_atomic::RmwOrder;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -242,6 +240,8 @@ mod tests {
     use std::thread;
     use std::thread::Thread;
 
+    use qubit_atomic::Atomic;
+    use qubit_atomic::RmwOrder;
     use qubit_local_files::LocalFileSystem;
     use qubit_operation::AsyncCleanup;
     use qubit_operation::CleanupContext;
@@ -880,11 +880,7 @@ mod tests {
         while completed.load() != 16 && std::time::Instant::now() < deadline {
             thread::yield_now();
         }
-        assert_eq!(
-            16,
-            completed.load(),
-            "queued work must drain before retry"
-        );
+        assert_eq!(16, completed.load(), "queued work must drain before retry");
 
         assert!(matches!(
             block_on(cleanup.cleanup(resource, CleanupContext::new(ContextOptions::default()).unwrap())),

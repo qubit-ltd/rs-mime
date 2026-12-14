@@ -74,14 +74,15 @@ impl<T> Drop for CompletionFuture<T> {
 mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use qubit_atomic::Atomic;
-    use qubit_atomic::RmwOrder;
     use std::task::Context;
     use std::task::Poll;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
+    use qubit_atomic::RmwOrder;
 
     use super::super::completion_pair;
 
@@ -115,20 +116,23 @@ mod tests {
     }
 
     unsafe fn probe_wake(data: *const ()) {
-        // SAFETY: this callback consumes one reference supplied by the raw waker.
+        // SAFETY: this callback consumes one reference supplied by the raw
+        // waker.
         let probe = unsafe { Arc::<LockProbe>::from_raw(data.cast()) };
         probe.inspect();
     }
 
     unsafe fn probe_wake_by_ref(data: *const ()) {
-        // SAFETY: this callback borrows its reference and restores ownership below.
+        // SAFETY: this callback borrows its reference and restores ownership
+        // below.
         let probe = unsafe { Arc::<LockProbe>::from_raw(data.cast()) };
         probe.inspect();
         std::mem::forget(probe);
     }
 
     unsafe fn probe_drop(data: *const ()) {
-        // SAFETY: this callback consumes one reference supplied by the raw waker.
+        // SAFETY: this callback consumes one reference supplied by the raw
+        // waker.
         let probe = unsafe { Arc::<LockProbe>::from_raw(data.cast()) };
         probe.inspect();
     }
@@ -148,7 +152,7 @@ mod tests {
     #[test]
     fn test_receiver_wakes_after_a_waiting_poll_and_takes_the_published_value() {
         let (sender, receiver) = completion_pair();
-        let mut receiver = Box::pin(receiver);
+        let mut receiver = std::pin::pin!(receiver);
         let wake_counter = Arc::new(WakeCounter(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake_counter));
         let mut context = Context::from_waker(&waker);
@@ -167,7 +171,7 @@ mod tests {
     fn test_receiver_takes_a_prepublished_value_once() {
         let (sender, receiver) = completion_pair();
         sender.complete("already available");
-        let mut receiver = Box::pin(receiver);
+        let mut receiver = std::pin::pin!(receiver);
         let waker = Waker::from(Arc::new(WakeCounter(Atomic::<usize>::new(0))));
         let mut context = Context::from_waker(&waker);
 
@@ -181,7 +185,7 @@ mod tests {
     #[test]
     fn test_receiver_replaces_stale_waker_with_latest_polling_task() {
         let (sender, receiver) = completion_pair();
-        let mut receiver = Box::pin(receiver);
+        let mut receiver = std::pin::pin!(receiver);
         let first_counter = Arc::new(WakeCounter(Atomic::<usize>::new(0)));
         let first_waker = Waker::from(Arc::clone(&first_counter));
         let mut first_context = Context::from_waker(&first_waker);
@@ -249,7 +253,7 @@ mod tests {
         });
         assert!(poisoner.join().is_err());
 
-        let mut receiver = Box::pin(receiver);
+        let mut receiver = std::pin::pin!(receiver);
         let waker = Waker::from(Arc::new(WakeCounter(Atomic::<usize>::new(0))));
         let mut context = Context::from_waker(&waker);
         assert!(matches!(receiver.as_mut().poll(&mut context), Poll::Ready(19)));

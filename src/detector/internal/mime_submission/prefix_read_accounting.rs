@@ -92,10 +92,10 @@ impl Drop for PrefixReadAccounting {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::task::Waker;
 
+    use qubit_atomic::Atomic;
     use qubit_fs::read::ReadIoObserver;
     use qubit_fs::read::ReadIoPhase;
     use qubit_operation::ClockDomainId;

@@ -211,9 +211,9 @@ impl ReadTreeRegistry {
             .and_then(IndexEntry::upgrade_target)
             .unwrap_or_else(|| {
                 ancestors.remove(&operation);
-                // An association does not represent a provider read and must not
-                // choose the cumulative tree cap. The first committed read ticket
-                // selects it while holding the tree binding lock.
+                // An association does not represent a provider read and must
+                // not choose the cumulative tree cap. The first committed read
+                // ticket selects it while holding the tree binding lock.
                 ReadTreeContext::new_for_operation(u64::MAX, parent.resource_authority(), operation)
             });
         ancestors.insert(operation, IndexEntry::new(&root, &root));
@@ -954,7 +954,8 @@ mod tests {
         ));
 
         // The first accepted ticket commits after the parent body has ended,
-        // so its single reserved slot is released and the tree becomes detached.
+        // so its single reserved slot is released and the tree becomes
+        // detached.
         let nested = nested_pending.commit().expect("accepted nested ticket detaches");
         let direct = direct_pending.commit().expect("accepted sibling reuses detached tree");
         assert!(Arc::ptr_eq(&nested.tree, &direct.tree));
@@ -1076,7 +1077,8 @@ mod tests {
                 let _settlement = grandchild.wait_settlement().await;
 
                 // The external parent submits a later direct provider after
-                // the grandchild has fully settled; it must inherit all 4 bytes.
+                // the grandchild has fully settled; it must inherit all 4
+                // bytes.
                 let direct = registry_body
                     .reserve_child_for_parent(&scope, 6, 6)
                     .expect("later direct provider should reuse the committed anchor")
@@ -1125,7 +1127,8 @@ mod tests {
                 registry_body.bind(scope.id(), &root_context);
 
                 // A Bytes-backed branch with a small local allowance performs
-                // the first provider read and fully settles before siblings run.
+                // the first provider read and fully settles before siblings
+                // run.
                 let first_bytes = root_context.child(2);
                 let bytes_registry = Arc::clone(&registry_body);
                 let providers = provider_group.clone();

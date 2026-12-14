@@ -14,7 +14,6 @@ use std::task::Poll;
 use std::task::Waker;
 
 use qubit_atomic::Atomic;
-
 use qubit_command::Command;
 use qubit_command::CommandCancellation;
 use qubit_command::CommandError;
@@ -538,7 +537,6 @@ mod tests {
     use std::task::Waker;
 
     use qubit_atomic::Atomic;
-
     use qubit_command::Command;
     use qubit_command::CommandError;
     use qubit_command::CommandErrorKind;

@@ -7,9 +7,9 @@
 // =============================================================================
 //! Checks file-based classification, staged content, and staging limits.
 
-use qubit_atomic::Atomic;
 use std::path::Path;
 
+use qubit_atomic::Atomic;
 use qubit_mime::FileBasedMediaStreamClassifier;
 use qubit_mime::MediaStreamClassifier;
 use qubit_mime::MediaStreamType;

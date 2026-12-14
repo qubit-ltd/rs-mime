@@ -80,10 +80,7 @@ mod tests {
             match first {
                 Poll::Ready(7) => {}
                 Poll::Pending => {
-                    assert!(
-                        wake.0.load_seq_cst() > 0,
-                        "publisher must wake a registered poller"
-                    );
+                    assert!(wake.0.load_seq_cst() > 0, "publisher must wake a registered poller");
                     assert!(matches!(signal.poll_clone(&mut context), Poll::Ready(7)));
                 }
                 other => panic!("unexpected signal result: {other:?}"),

@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,6 +16,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_mime::AsyncMimeDetectorBackend;
 use qubit_mime::AsyncMimeDetectorProvider;
 use qubit_mime::BorrowedMimeInput;
@@ -421,11 +421,7 @@ fn test_managed_prefix_backend_observes_static_cap_and_natural_eof() {
             }
             other => panic!("{name} prefix operation failed: {other:?}"),
         }
-        assert_eq!(
-            observed.load_seq_cst(),
-            expected,
-            "backend input length for {name}"
-        );
+        assert_eq!(observed.load_seq_cst(), expected, "backend input length for {name}");
         assert_eq!(calls.load_seq_cst(), 1, "positive control for {name}");
         let shutdown = services.shutdown();
         assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -485,11 +481,7 @@ fn test_automatic_prefix_backend_observes_static_cap_and_natural_eof() {
             }
             other => panic!("{name} automatic prefix operation failed: {other:?}"),
         }
-        assert_eq!(
-            observed.load_seq_cst(),
-            expected,
-            "backend input length for {name}"
-        );
+        assert_eq!(observed.load_seq_cst(), expected, "backend input length for {name}");
         assert_eq!(calls.load_seq_cst(), 1, "positive control for {name}");
         let shutdown = services.shutdown();
         assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -541,11 +533,7 @@ fn test_complete_managed_provider_reports_repeated_same_object_reads() {
         }
         other => panic!("complete Provider operation failed: {other:?}"),
     }
-    assert_eq!(
-        8,
-        observed.load_seq_cst(),
-        "overlapping successful reads count twice"
-    );
+    assert_eq!(8, observed.load_seq_cst(), "overlapping successful reads count twice");
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
     assert!(shutdown.stop_services().unwrap().services_stopped);

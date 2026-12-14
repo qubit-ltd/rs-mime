@@ -8,9 +8,9 @@
 
 //! The execution port preserves dispatch ownership across lifecycle changes.
 
-use qubit_atomic::Atomic;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
 use qubit_mime::MimeError;
 use qubit_mime::MimeExecutionPort;
 

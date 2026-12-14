@@ -12,8 +12,8 @@ use std::path::Path;
 use std::path::absolute;
 use std::sync::Arc;
 
+#[cfg(test)]
 use qubit_atomic::Atomic;
-
 use qubit_command::Command;
 use qubit_command::CommandRunner;
 use qubit_operation::OperationScope;
@@ -545,7 +545,6 @@ mod async_operation_tests {
     use std::sync::Arc;
     use std::sync::Condvar;
     use std::sync::Mutex;
-    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -553,6 +552,7 @@ mod async_operation_tests {
     use std::thread;
     use std::time::Duration;
 
+    use qubit_atomic::Atomic;
     use qubit_config::Config;
     use qubit_fs::AsyncFileSystem;
     use qubit_fs::FsResult;
@@ -760,11 +760,7 @@ mod async_operation_tests {
             settlement.all_released(),
             "staged file cleanup must settle: {settlement:?}"
         );
-        assert_eq!(
-            3,
-            port.calls.load_seq_cst(),
-            "staging and rejected command dispatches"
-        );
+        assert_eq!(3, port.calls.load_seq_cst(), "staging and rejected command dispatches");
         assert!(port.events.lock().unwrap()[3..].contains(&"cleanup"));
         assert_eq!(0, services.staging_budget().used_bytes());
         let shutdown = services.shutdown();

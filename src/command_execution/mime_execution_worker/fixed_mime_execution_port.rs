@@ -1004,9 +1004,6 @@ mod tests {
 
         release_tx.send(()).unwrap();
         port.shutdown().unwrap();
-        assert!(
-            accepted_ran.load_seq_cst(),
-            "shutdown drains previously accepted work"
-        );
+        assert!(accepted_ran.load_seq_cst(), "shutdown drains previously accepted work");
     }
 }

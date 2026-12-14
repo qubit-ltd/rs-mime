@@ -221,8 +221,8 @@ mod tests {
         let counting_waker = Waker::from(Arc::clone(&counting_wake));
         let mut panicking_context = Context::from_waker(&panicking_waker);
         let mut counting_context = Context::from_waker(&counting_waker);
-        let mut panicking_waiter = Box::pin(tracker.settled());
-        let mut counting_waiter = Box::pin(tracker.settled());
+        let mut panicking_waiter = std::pin::pin!(tracker.settled());
+        let mut counting_waiter = std::pin::pin!(tracker.settled());
 
         assert_eq!(Poll::Pending, panicking_waiter.as_mut().poll(&mut panicking_context));
         assert_eq!(Poll::Pending, counting_waiter.as_mut().poll(&mut counting_context));
@@ -253,7 +253,7 @@ mod tests {
         let wake = Arc::new(CountingWake(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake));
         let mut context = Context::from_waker(&waker);
-        let mut settled = Box::pin(tracker.settled());
+        let mut settled = std::pin::pin!(tracker.settled());
 
         assert_eq!(Poll::Pending, settled.as_mut().poll(&mut context));
         assert_eq!(Poll::Pending, settled.as_mut().poll(&mut context));
@@ -309,8 +309,8 @@ mod tests {
         let second_waker = Waker::from(Arc::clone(&second_wake));
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
-        let mut first = Box::pin(tracker.settled());
-        let mut second = Box::pin(tracker.settled());
+        let mut first = std::pin::pin!(tracker.settled());
+        let mut second = std::pin::pin!(tracker.settled());
 
         assert_eq!(Poll::Pending, first.as_mut().poll(&mut first_context));
         assert_eq!(Poll::Pending, first.as_mut().poll(&mut second_context));

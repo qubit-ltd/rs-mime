@@ -210,7 +210,6 @@ pub(in crate::detector) fn select_candidates(
 
 #[cfg(test)]
 mod cooperative_matcher_tests {
-    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
@@ -220,6 +219,7 @@ mod cooperative_matcher_tests {
     use std::task::Waker;
     use std::time::Instant;
 
+    use qubit_atomic::Atomic;
     use qubit_operation::GroupOptions;
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOutcome;

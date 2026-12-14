@@ -795,13 +795,13 @@ mod lifecycle_tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use qubit_atomic::Atomic;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::Atomic;
     use qubit_local_files::LocalFileSystem;
     use qubit_operation::ClockDomainId;
     use qubit_operation::ClockSource;
@@ -1001,10 +1001,7 @@ mod lifecycle_tests {
             _ => panic!("test body should observe the staging result"),
         };
         assert_timeout(&result);
-        assert!(
-            !created.load_seq_cst(),
-            "expired queued job must not create a file"
-        );
+        assert!(!created.load_seq_cst(), "expired queued job must not create a file");
         assert!(block_on(operation.wait_settlement()).all_released());
         assert_eq!(0, services.staging_budget().used_bytes());
         let shutdown = services.shutdown();
