@@ -107,16 +107,23 @@ impl FixedMimeExecutionPort {
         if self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
             return Ok(());
         }
+        let mut jobs = std::collections::VecDeque::new();
+        if jobs.try_reserve(self.queue_capacity).is_err() {
+            return Err(MimeError::ExecutionServicesRequired);
+        }
+        let mut threads = Vec::new();
+        if threads.try_reserve(self.worker_count).is_err() {
+            return Err(MimeError::ExecutionServicesRequired);
+        }
         self.preparing.store(true);
         let queue = Arc::new(FixedQueue {
             state: Mutex::new(QueueState {
-                jobs: std::collections::VecDeque::with_capacity(self.queue_capacity),
+                jobs,
                 closed: false,
             }),
             ready: std::sync::Condvar::new(),
             capacity: self.queue_capacity,
         });
-        let mut threads = Vec::with_capacity(self.worker_count);
         for index in 0..self.worker_count {
             let worker_queue = Arc::clone(&queue);
             match spawn_worker(index, worker_queue) {
@@ -357,7 +364,9 @@ fn worker_loop(queue: Arc<FixedQueue>) {
             }
         };
         // Isolate panicking callbacks so they do not reduce the fixed pool.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
+            crate::safe_wake::dispose_panic_payload(payload);
+        }
     }
 }
 
@@ -374,6 +383,14 @@ mod tests {
     use super::RunningWorkers;
     use crate::detector::MimeExecutionDispatchFailureKind;
     use crate::detector::MimeExecutionPort;
+
+    struct PanickingDropPayload;
+
+    impl Drop for PanickingDropPayload {
+        fn drop(&mut self) {
+            panic!("panic payload destructor panic");
+        }
+    }
 
     #[test]
     fn test_unprepared_dispatch_returns_the_original_job_for_recovery() {
@@ -499,6 +516,83 @@ mod tests {
         assert!(exited.load_seq_cst(), "started worker must be joined");
         assert!(port.prepare().is_ok(), "failed preparation can be retried");
         port.shutdown().unwrap();
+    }
+
+    #[test]
+    fn test_prepare_queue_capacity_overflow_does_not_start_or_publish_workers() {
+        let port = FixedMimeExecutionPort::new(1, usize::MAX);
+        let starts = std::sync::atomic::AtomicUsize::new(0);
+        let result = port.prepare_with(|_, _| {
+            starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            unreachable!("queue reservation must fail before worker startup");
+        });
+
+        assert!(matches!(result, Err(crate::MimeError::ExecutionServicesRequired)));
+        assert_eq!(0, starts.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(port.running.lock().unwrap().is_none());
+        assert!(!port.preparing.load_seq_cst());
+        assert!(!port.stopped.load_seq_cst());
+    }
+
+    #[test]
+    fn test_prepare_worker_capacity_overflow_does_not_start_or_publish_workers() {
+        let port = FixedMimeExecutionPort::new(usize::MAX, 1);
+        let starts = std::sync::atomic::AtomicUsize::new(0);
+        let result = port.prepare_with(|_, _| {
+            starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            unreachable!("worker handle reservation must fail before startup");
+        });
+
+        assert!(matches!(result, Err(crate::MimeError::ExecutionServicesRequired)));
+        assert_eq!(0, starts.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(port.running.lock().unwrap().is_none());
+        assert!(!port.preparing.load_seq_cst());
+        assert!(!port.stopped.load_seq_cst());
+    }
+
+    #[test]
+    fn test_panicking_job_payload_drop_does_not_kill_worker_or_block_shutdown() {
+        let port = Arc::new(FixedMimeExecutionPort::new(1, 2));
+        port.prepare().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        assert!(port.try_dispatch(Box::new(move || {
+            started_tx.send(()).unwrap();
+            std::panic::panic_any(PanickingDropPayload);
+        })).is_ok());
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("first accepted job should start");
+
+        let (later_started_tx, later_started_rx) = mpsc::channel();
+        let (release_later_tx, release_later_rx) = mpsc::channel();
+        let (completed_tx, completed_rx) = mpsc::channel();
+        assert!(port.try_dispatch(Box::new(move || {
+            later_started_tx.send(()).unwrap();
+            release_later_rx.recv().unwrap();
+            completed_tx.send(()).unwrap();
+        })).is_ok());
+        later_started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("worker should run a later accepted job after payload drop panics");
+
+        let (drained_tx, drained_rx) = mpsc::channel();
+        assert!(port.try_dispatch(Box::new(move || drained_tx.send(()).unwrap())).is_ok());
+
+        let (shutdown_tx, shutdown_rx) = mpsc::channel();
+        let shutdown_port = Arc::clone(&port);
+        let shutdown = std::thread::spawn(move || shutdown_tx.send(shutdown_port.shutdown()).unwrap());
+        release_later_tx.send(()).unwrap();
+        completed_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("later accepted job should finish");
+        drained_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("shutdown should drain work queued behind the later job");
+        shutdown_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("shutdown should drain and join the worker")
+            .unwrap();
+        shutdown.join().unwrap();
     }
 
     #[test]
