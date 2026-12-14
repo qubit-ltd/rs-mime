@@ -278,7 +278,8 @@ impl AsyncMimeDetectorBackend for ParentChildAccountingBackend {
                                 match session.read(&mut bytes).await {
                                     Ok(0) => {
                                         return Err(MimeError::InvalidClassifierInput {
-                                            reason: "prefix session returned EOF before its logical window ended".into(),
+                                            reason: "prefix session returned EOF before its logical window ended"
+                                                .into(),
                                         });
                                     }
                                     Ok(_) => {}
@@ -287,8 +288,7 @@ impl AsyncMimeDetectorBackend for ParentChildAccountingBackend {
                                         requested,
                                         limit,
                                     }) => {
-                                        *self.observed_budget_error.lock().unwrap() =
-                                            Some((requested, limit));
+                                        *self.observed_budget_error.lock().unwrap() = Some((requested, limit));
                                         return Err(MimeError::BudgetExceeded {
                                             kind: "read",
                                             requested,
@@ -346,8 +346,7 @@ impl AsyncMimeDetectorBackend for ParentChildAccountingBackend {
                     let report = match outcome {
                         qubit_operation::OperationOutcome::Succeeded(report) => report,
                         qubit_operation::OperationOutcome::Failed(MimeError::BudgetExceeded {
-                            kind: "read",
-                            ..
+                            kind: "read", ..
                         }) if self.expect_child_budget_error => continue,
                         other => panic!("{name} child should succeed: {other:?}"),
                     };
@@ -529,8 +528,16 @@ fn test_managed_sequential_prefix_window_stops_repeated_reads_without_spending_e
         }
         other => panic!("managed prefix operation failed: {other:?}"),
     }
-    assert_eq!(observed.load_seq_cst(), 1, "backend receives at most the logical window");
-    assert_eq!(provider_reads.load_seq_cst(), 1, "window exhaustion does not call the provider again");
+    assert_eq!(
+        observed.load_seq_cst(),
+        1,
+        "backend receives at most the logical window"
+    );
+    assert_eq!(
+        provider_reads.load_seq_cst(),
+        1,
+        "window exhaustion does not call the provider again"
+    );
     assert_eq!(calls.load_seq_cst(), 1);
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
@@ -644,10 +651,20 @@ fn test_managed_sequential_prefix_returns_budget_error_when_request_budget_exhau
             assert_eq!(requested, 1, "the next non-empty read requests one byte");
             assert_eq!(limit, 0, "the request has no read allowance remaining");
         }
-        other => panic!("a non-empty read with logical prefix remaining must return BudgetExceeded, not EOF: {other:?}"),
+        other => {
+            panic!("a non-empty read with logical prefix remaining must return BudgetExceeded, not EOF: {other:?}")
+        }
     }
-    assert_eq!(provider_reads.load_seq_cst(), 1, "provider receives only the permitted byte");
-    assert_eq!(observed.load_seq_cst(), usize::MAX, "backend does not report a completed prefix after failure");
+    assert_eq!(
+        provider_reads.load_seq_cst(),
+        1,
+        "provider receives only the permitted byte"
+    );
+    assert_eq!(
+        observed.load_seq_cst(),
+        usize::MAX,
+        "backend does not report a completed prefix after failure"
+    );
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
     assert!(shutdown.stop_services().unwrap().services_stopped);
@@ -850,18 +867,29 @@ fn test_parent_and_child_reports_count_local_bytes_across_input_routes() {
 
         assert_eq!(parent_bytes, report.budget.bytes_read, "parent own bytes for {route:?}");
         assert_eq!(
-            if expect_child_budget_error { Vec::new() } else { vec![8, 4] },
+            if expect_child_budget_error {
+                Vec::new()
+            } else {
+                vec![8, 4]
+            },
             *child_report_bytes.lock().unwrap(),
             "child reports must reflect successful child reads and shared quota"
         );
         if expect_child_budget_error {
-            assert_eq!(provider_bytes.load_seq_cst(), 2, "only the ancestor-permitted provider bytes are returned");
+            assert_eq!(
+                provider_bytes.load_seq_cst(),
+                2,
+                "only the ancestor-permitted provider bytes are returned"
+            );
             assert_eq!(
                 *observed_budget_error.lock().unwrap(),
                 Some((1, 0)),
                 "the next non-empty child read reports shared ancestor budget exhaustion, not EOF"
             );
-            assert_eq!(report.budget.bytes_read, 0, "the Bytes parent performs no provider reads");
+            assert_eq!(
+                report.budget.bytes_read, 0,
+                "the Bytes parent performs no provider reads"
+            );
         }
         *child_runtime.lock().unwrap() = None;
         let shutdown = services.shutdown();

@@ -2758,7 +2758,11 @@ fn test_filename_short_circuit_rechecks_services_after_shutdown() {
         qubit_mime::MimeSubmitRejection::ExecutionServicesRequired
     ));
     match failure.input {
-        OwnedMimeInput::Bytes { content, extent, filename } => {
+        OwnedMimeInput::Bytes {
+            content,
+            extent,
+            filename,
+        } => {
             assert!(Arc::ptr_eq(&original, &content));
             assert_eq!(InputExtent::Complete, extent);
             assert_eq!(Some("document.pdf"), filename.as_deref());
@@ -2790,8 +2794,7 @@ fn test_filename_short_circuit_submission_races_service_shutdown() {
     let submitter = thread::spawn(move || {
         submit_barrier.wait();
         submit_runtime.try_submit_detection(
-            OwnedMimeInput::bytes(submit_original, InputExtent::Complete)
-                .with_filename("document.pdf"),
+            OwnedMimeInput::bytes(submit_original, InputExtent::Complete).with_filename("document.pdf"),
             MimeOperationOptions {
                 policy: qubit_mime::MimeDetectionPolicy::PreferFilename,
                 ..Default::default()
@@ -2823,7 +2826,11 @@ fn test_filename_short_circuit_submission_races_service_shutdown() {
                 qubit_mime::MimeSubmitRejection::ExecutionServicesRequired
             ));
             match failure.input {
-                OwnedMimeInput::Bytes { content, extent, filename } => {
+                OwnedMimeInput::Bytes {
+                    content,
+                    extent,
+                    filename,
+                } => {
                     assert!(Arc::ptr_eq(&original, &content));
                     assert_eq!(InputExtent::Complete, extent);
                     assert_eq!(Some("document.pdf"), filename.as_deref());
@@ -2862,8 +2869,7 @@ fn test_filename_short_circuit_submission_rejects_after_synchronized_shutdown() 
         .expect("shutdown must be established before submission");
     closer.join().expect("shutdown thread should complete");
     let failure = match runtime.try_submit_detection(
-        OwnedMimeInput::bytes(Arc::clone(&original), InputExtent::Complete)
-            .with_filename("document.pdf"),
+        OwnedMimeInput::bytes(Arc::clone(&original), InputExtent::Complete).with_filename("document.pdf"),
         MimeOperationOptions {
             policy: qubit_mime::MimeDetectionPolicy::PreferFilename,
             ..Default::default()
@@ -2878,7 +2884,11 @@ fn test_filename_short_circuit_submission_rejects_after_synchronized_shutdown() 
         qubit_mime::MimeSubmitRejection::ExecutionServicesRequired
     ));
     match failure.input {
-        OwnedMimeInput::Bytes { content, extent, filename } => {
+        OwnedMimeInput::Bytes {
+            content,
+            extent,
+            filename,
+        } => {
             assert!(Arc::ptr_eq(&original, &content));
             assert_eq!(InputExtent::Complete, extent);
             assert_eq!(Some("document.pdf"), filename.as_deref());

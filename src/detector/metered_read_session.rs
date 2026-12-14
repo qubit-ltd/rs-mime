@@ -27,6 +27,18 @@ use crate::MimeResult;
 const MAX_READ_CHUNK: usize = 8 * 1024;
 const MAX_OWNED_BYTES: usize = 16 * 1024 * 1024;
 
+/// Limits and operation state for one sequential provider read session.
+pub(crate) struct SequentialReadConfig {
+    /// The operation state checked before each provider I/O operation.
+    pub(crate) operation_context: OperationContext,
+    /// The maximum bytes delivered by this session.
+    pub(crate) request_limit: u64,
+    /// The maximum bytes delivered by one read.
+    pub(crate) payload_limit: usize,
+    /// Optional logical prefix limit, independent of read budgets.
+    pub(crate) logical_window: Option<usize>,
+}
+
 /// A provider object whose reads are charged to request and ancestor budgets.
 ///
 /// The session owns one opened provider reader. Each call is clipped to the
@@ -82,12 +94,9 @@ impl MeteredReadSession {
         path: &FsPath,
         services: Arc<MimeExecutionServices>,
         read_tree: Arc<ReadTreeContext>,
-        operation_context: OperationContext,
-        request_limit: u64,
-        payload_limit: usize,
-        logical_window: Option<usize>,
+        config: SequentialReadConfig,
     ) -> MimeResult<Self> {
-        ensure_active(&operation_context)?;
+        ensure_active(&config.operation_context)?;
         let reader = file_system
             .open_reader(path, ReadOptions::default())
             .await
@@ -96,10 +105,10 @@ impl MeteredReadSession {
             OpenedReader::Sequential(reader),
             services,
             read_tree,
-            operation_context,
-            request_limit,
-            payload_limit,
-            logical_window,
+            config.operation_context,
+            config.request_limit,
+            config.payload_limit,
+            config.logical_window,
         ))
     }
 
@@ -248,12 +257,7 @@ impl MeteredReadSession {
     ///
     /// Returns an allocation, provider, or budget error without transferring
     /// partial scratch contents to `output`.
-    async fn read_at_inner(
-        &mut self,
-        offset: u64,
-        output: &mut [u8],
-        advance: bool,
-    ) -> MimeResult<usize> {
+    async fn read_at_inner(&mut self, offset: u64, output: &mut [u8], advance: bool) -> MimeResult<usize> {
         if advance && self.logical_window_remaining == Some(0) {
             return Ok(0);
         }
@@ -532,9 +536,12 @@ mod tests {
             &path,
             Arc::clone(&services),
             Arc::clone(&parent),
-            OperationContext::new(Default::default()).unwrap(),
-            7,
-            8,
+            crate::detector::metered_read_session::SequentialReadConfig {
+                operation_context: OperationContext::new(Default::default()).unwrap(),
+                request_limit: 7,
+                payload_limit: 8,
+                logical_window: None,
+            },
         ))
         .unwrap();
 
@@ -569,9 +576,12 @@ mod tests {
             &path,
             Arc::clone(&services),
             Arc::clone(&left),
-            OperationContext::new(Default::default()).unwrap(),
-            5,
-            8,
+            crate::detector::metered_read_session::SequentialReadConfig {
+                operation_context: OperationContext::new(Default::default()).unwrap(),
+                request_limit: 5,
+                payload_limit: 8,
+                logical_window: None,
+            },
         ))
         .unwrap();
         let mut right_session = block_on(MeteredReadSession::open_sequential(
@@ -579,9 +589,12 @@ mod tests {
             &path,
             Arc::clone(&services),
             Arc::clone(&right),
-            OperationContext::new(Default::default()).unwrap(),
-            5,
-            8,
+            crate::detector::metered_read_session::SequentialReadConfig {
+                operation_context: OperationContext::new(Default::default()).unwrap(),
+                request_limit: 5,
+                payload_limit: 8,
+                logical_window: None,
+            },
         ))
         .unwrap();
 
@@ -611,9 +624,12 @@ mod tests {
             &path,
             Arc::clone(&services),
             Arc::clone(&root),
-            OperationContext::new(Default::default()).unwrap(),
-            8,
-            4,
+            crate::detector::metered_read_session::SequentialReadConfig {
+                operation_context: OperationContext::new(Default::default()).unwrap(),
+                request_limit: 8,
+                payload_limit: 4,
+                logical_window: None,
+            },
         ))
         .unwrap();
 
@@ -643,9 +659,12 @@ mod tests {
             &path,
             Arc::clone(&services),
             Arc::clone(&root),
-            OperationContext::new(Default::default()).unwrap(),
-            3,
-            2,
+            crate::detector::metered_read_session::SequentialReadConfig {
+                operation_context: OperationContext::new(Default::default()).unwrap(),
+                request_limit: 3,
+                payload_limit: 2,
+                logical_window: None,
+            },
         ))
         .unwrap();
 
@@ -677,9 +696,12 @@ mod tests {
             &path,
             Arc::clone(&services),
             Arc::clone(&root),
-            context.clone(),
-            8,
-            8,
+            crate::detector::metered_read_session::SequentialReadConfig {
+                operation_context: context.clone(),
+                request_limit: 8,
+                payload_limit: 8,
+                logical_window: None,
+            },
         ))
         .unwrap();
         let mut output = [0; 2];
@@ -702,9 +724,12 @@ mod tests {
             &path,
             Arc::clone(&services),
             Arc::clone(&root),
-            OperationContext::new(Default::default()).unwrap(),
-            8,
-            8,
+            crate::detector::metered_read_session::SequentialReadConfig {
+                operation_context: OperationContext::new(Default::default()).unwrap(),
+                request_limit: 8,
+                payload_limit: 8,
+                logical_window: None,
+            },
         ))
         .unwrap();
 

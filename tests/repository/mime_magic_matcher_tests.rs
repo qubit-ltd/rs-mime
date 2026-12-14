@@ -224,15 +224,8 @@ fn test_accessors_and_numeric_endianness_matchers() {
 
 #[test]
 fn test_max_test_bytes_saturates_when_offset_plus_width_overflows() {
-    let matcher = MimeMagicMatcher::new(
-        MagicValueType::Byte,
-        usize::MAX,
-        usize::MAX,
-        vec![0xff],
-        None,
-        vec![],
-    )
-    .expect("maximum offset should be valid");
+    let matcher = MimeMagicMatcher::new(MagicValueType::Byte, usize::MAX, usize::MAX, vec![0xff], None, vec![])
+        .expect("maximum offset should be valid");
     assert_eq!(usize::MAX, matcher.max_test_bytes());
 }
 

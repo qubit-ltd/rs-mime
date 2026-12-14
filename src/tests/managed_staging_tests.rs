@@ -733,9 +733,12 @@ fn test_metered_random_access_reads_share_budget_and_reject_sequential_offsets()
         &path,
         Arc::clone(&services),
         Arc::clone(&sequential_tree),
-        qubit_operation::OperationContext::new(Default::default()).unwrap(),
-        4,
-        4,
+        crate::detector::metered_read_session::SequentialReadConfig {
+            operation_context: qubit_operation::OperationContext::new(Default::default()).unwrap(),
+            request_limit: 4,
+            payload_limit: 4,
+            logical_window: None,
+        },
     ))
     .unwrap();
     assert!(matches!(
@@ -807,9 +810,12 @@ fn test_metered_sequential_stop_after_first_read_blocks_next_provider_call() {
         &path,
         Arc::clone(&services),
         Arc::clone(&tree),
-        context.clone(),
-        8,
-        4,
+        crate::detector::metered_read_session::SequentialReadConfig {
+            operation_context: context.clone(),
+            request_limit: 8,
+            payload_limit: 4,
+            logical_window: None,
+        },
     ))
     .unwrap();
     let mut output = [0; 4];
@@ -915,9 +921,12 @@ fn test_metered_final_stop_check_prevents_io_after_expiry_during_preparation() {
                 &path,
                 Arc::clone(&services),
                 Arc::clone(&tree),
-                context,
-                8,
-                4,
+                crate::detector::metered_read_session::SequentialReadConfig {
+                    operation_context: context,
+                    request_limit: 8,
+                    payload_limit: 4,
+                    logical_window: None,
+                },
             ))
         }
         .unwrap();
@@ -986,9 +995,12 @@ fn test_metered_open_rejects_stopped_and_expired_context_before_provider_io() {
                     &path,
                     Arc::clone(&services),
                     Arc::clone(&tree),
-                    context,
-                    8,
-                    4,
+                    crate::detector::metered_read_session::SequentialReadConfig {
+                        operation_context: context,
+                        request_limit: 8,
+                        payload_limit: 4,
+                        logical_window: None,
+                    },
                 ))
             };
             assert!(result.is_err());

@@ -117,10 +117,7 @@ impl FixedMimeExecutionPort {
         }
         self.preparing.store(true);
         let queue = Arc::new(FixedQueue {
-            state: Mutex::new(QueueState {
-                jobs,
-                closed: false,
-            }),
+            state: Mutex::new(QueueState { jobs, closed: false }),
             ready: std::sync::Condvar::new(),
             capacity: self.queue_capacity,
         });
@@ -555,10 +552,13 @@ mod tests {
         let port = Arc::new(FixedMimeExecutionPort::new(1, 2));
         port.prepare().unwrap();
         let (started_tx, started_rx) = mpsc::channel();
-        assert!(port.try_dispatch(Box::new(move || {
-            started_tx.send(()).unwrap();
-            std::panic::panic_any(PanickingDropPayload);
-        })).is_ok());
+        assert!(
+            port.try_dispatch(Box::new(move || {
+                started_tx.send(()).unwrap();
+                std::panic::panic_any(PanickingDropPayload);
+            }))
+            .is_ok()
+        );
         started_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .expect("first accepted job should start");
@@ -566,17 +566,23 @@ mod tests {
         let (later_started_tx, later_started_rx) = mpsc::channel();
         let (release_later_tx, release_later_rx) = mpsc::channel();
         let (completed_tx, completed_rx) = mpsc::channel();
-        assert!(port.try_dispatch(Box::new(move || {
-            later_started_tx.send(()).unwrap();
-            release_later_rx.recv().unwrap();
-            completed_tx.send(()).unwrap();
-        })).is_ok());
+        assert!(
+            port.try_dispatch(Box::new(move || {
+                later_started_tx.send(()).unwrap();
+                release_later_rx.recv().unwrap();
+                completed_tx.send(()).unwrap();
+            }))
+            .is_ok()
+        );
         later_started_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .expect("worker should run a later accepted job after payload drop panics");
 
         let (drained_tx, drained_rx) = mpsc::channel();
-        assert!(port.try_dispatch(Box::new(move || drained_tx.send(()).unwrap())).is_ok());
+        assert!(
+            port.try_dispatch(Box::new(move || drained_tx.send(()).unwrap()))
+                .is_ok()
+        );
 
         let (shutdown_tx, shutdown_rx) = mpsc::channel();
         let shutdown_port = Arc::clone(&port);
