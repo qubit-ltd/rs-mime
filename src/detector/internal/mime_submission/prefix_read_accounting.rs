@@ -92,9 +92,8 @@ impl Drop for PrefixReadAccounting {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicU64;
-    use std::sync::atomic::Ordering;
     use std::task::Waker;
 
     use qubit_fs::read::ReadIoObserver;
@@ -113,12 +112,12 @@ mod tests {
 
     struct TestClock {
         domain: ClockDomainId,
-        ticks: AtomicU64,
+        ticks: Atomic<u64>,
     }
 
     impl ClockSource for TestClock {
         fn now(&self) -> MonotonicTime {
-            MonotonicTime::new(self.domain, self.ticks.load(Ordering::Acquire))
+            MonotonicTime::new(self.domain, self.ticks.load())
         }
 
         fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
@@ -153,7 +152,7 @@ mod tests {
         let domain = ClockDomainId::new_unique();
         let clock = Arc::new(TestClock {
             domain,
-            ticks: AtomicU64::new(0),
+            ticks: Atomic::<u64>::new(0),
         });
         let context = OperationContext::new(ContextOptions {
             clock: Some(clock.clone()),
@@ -166,7 +165,7 @@ mod tests {
 
         assert!(accounting.before_io(ReadIoPhase::Open).is_continue());
         accounting.on_read_bytes(3);
-        clock.ticks.store(5, Ordering::Release);
+        clock.ticks.store(5);
         assert!(accounting.before_io(ReadIoPhase::Read).is_break());
         drop(accounting);
 

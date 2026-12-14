@@ -6,14 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::io::Cursor;
 use std::io::Read;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::RawWaker;
@@ -116,8 +115,8 @@ impl AsyncFileSystemSpi for EmptyAsyncFileSystemSpi {
 pub(super) struct PrefixAsyncFileSystemSpi {
     properties: ProviderProperties,
     content: Vec<u8>,
-    pub(super) opens: Arc<AtomicUsize>,
-    pub(super) reads: Arc<AtomicUsize>,
+    pub(super) opens: Arc<Atomic<usize>>,
+    pub(super) reads: Arc<Atomic<usize>>,
     fail_open: bool,
 }
 
@@ -138,8 +137,8 @@ impl PrefixAsyncFileSystemSpi {
             )
             .expect("valid fixture properties"),
             content: content.to_vec(),
-            opens: Arc::new(AtomicUsize::new(0)),
-            reads: Arc::new(AtomicUsize::new(0)),
+            opens: Arc::new(Atomic::<usize>::new(0)),
+            reads: Arc::new(Atomic::<usize>::new(0)),
             fail_open: false,
         }
     }
@@ -160,7 +159,7 @@ impl AsyncFileSystemSpi for PrefixAsyncFileSystemSpi {
     }
 
     fn open_reader<'a>(&'a self, request: OpenReaderRequest<'a>) -> SpiFuture<'a, FsResult<OpenedAsyncReader>> {
-        self.opens.fetch_add(1, Ordering::Relaxed);
+        self.opens.relaxed().fetch_add(1);
         if self.fail_open {
             return Box::pin(async move {
                 Err(qubit_fs::FsError::new(
@@ -196,7 +195,7 @@ impl AsyncFileSystemSpi for PrefixAsyncFileSystemSpi {
 struct MemoryAsyncInput {
     bytes: Vec<u8>,
     position: usize,
-    reads: Arc<AtomicUsize>,
+    reads: Arc<Atomic<usize>>,
 }
 
 impl AsyncInput for MemoryAsyncInput {
@@ -212,22 +211,22 @@ impl AsyncInput for MemoryAsyncInput {
         let read = count.min(available);
         output[index..index + read].copy_from_slice(&self.bytes[self.position..self.position + read]);
         self.position += read;
-        self.reads.fetch_add(read, Ordering::Relaxed);
+        self.reads.relaxed().fetch_add(read);
         Poll::Ready(Ok(read))
     }
 }
 
 #[derive(Debug)]
-struct CountedClassifier(Arc<AtomicUsize>);
+struct CountedClassifier(Arc<Atomic<usize>>);
 
 impl MediaStreamClassifier for CountedClassifier {
     fn classify_file(&self, _file: &Path) -> MimeResult<MediaStreamType> {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.relaxed().fetch_add(1);
         Ok(MediaStreamType::AudioOnly)
     }
 
     fn classify_reader(&self, _reader: &mut dyn Read) -> MimeResult<MediaStreamType> {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.relaxed().fetch_add(1);
         Ok(MediaStreamType::AudioOnly)
     }
 }
@@ -634,8 +633,8 @@ fn test_legacy_async_prefix_requires_explicit_backend() {
     let error = run_ready(detector.detect_async_path(&filesystem, &path, 5, MimeDetectionPolicy::VerifyContent))
         .expect_err("legacy async hook must not execute a synchronous-only backend");
     assert!(matches!(error, MimeError::AsyncUnsupported));
-    assert_eq!(1, opens.load(Ordering::Relaxed));
-    assert_eq!(5, reads.load(Ordering::Relaxed));
+    assert_eq!(1, opens.load_relaxed());
+    assert_eq!(5, reads.load_relaxed());
 }
 
 #[test]
@@ -653,7 +652,7 @@ fn test_file_command_async_shortcuts_do_not_open_provider_or_start_worker() {
     );
     assert_eq!(
         0,
-        opens.load(Ordering::Relaxed),
+        opens.load_relaxed(),
         "filename short-circuit must not start a file worker"
     );
 
@@ -665,7 +664,7 @@ fn test_file_command_async_shortcuts_do_not_open_provider_or_start_worker() {
     ));
     assert_eq!(
         0,
-        opens.load(Ordering::Relaxed),
+        opens.load_relaxed(),
         "over-limit request must not start a file worker"
     );
 }
@@ -686,7 +685,7 @@ fn test_repository_legacy_async_hook_requires_explicit_backend() {
     );
     assert_eq!(
         0,
-        opens.load(Ordering::Relaxed),
+        opens.load_relaxed(),
         "filename short-circuit must not open the provider path"
     );
 
@@ -695,12 +694,12 @@ fn test_repository_legacy_async_hook_requires_explicit_backend() {
     assert!(matches!(error, MimeError::AsyncUnsupported));
     assert_eq!(
         0,
-        opens.load(Ordering::Relaxed),
+        opens.load_relaxed(),
         "unsupported content must fail before opening the provider path"
     );
     assert_eq!(
         0,
-        reads.load(Ordering::Relaxed),
+        reads.load_relaxed(),
         "unsupported content must fail before reading provider bytes"
     );
 }
@@ -715,7 +714,7 @@ fn test_legacy_async_hook_rejects_before_filesystem_or_backend_execution() {
     let error = run_ready(detector.detect_async_path(&filesystem, &path, 5, MimeDetectionPolicy::VerifyContent))
         .expect_err("filesystem failure must be preserved");
     assert!(matches!(error, MimeError::FileSystem(error) if error.to_string().contains("sentinel async open failure")));
-    assert_eq!(1, opens.load(Ordering::Relaxed));
+    assert_eq!(1, opens.load_relaxed());
 
     let filesystem = AsyncFileSystem::from_spi(PrefixAsyncFileSystemSpi::new(b"hello")).expect("async fixture");
     let error =
@@ -735,7 +734,7 @@ fn test_async_prefix_complete_default_and_custom_hook_contract() {
     assert!(matches!(error, MimeError::CompleteContentRequired));
     assert_eq!(
         0,
-        opens.load(Ordering::Relaxed),
+        opens.load_relaxed(),
         "complete default must reject before open"
     );
     assert_eq!(
@@ -745,7 +744,7 @@ fn test_async_prefix_complete_default_and_custom_hook_contract() {
     );
     assert_eq!(
         0,
-        opens.load(Ordering::Relaxed),
+        opens.load_relaxed(),
         "custom hook owns its complete-content strategy"
     );
 }
@@ -782,7 +781,7 @@ fn test_prefix_paths_skip_classifier_but_complete_content_uses_it() {
     let mut detector = RepositoryMimeDetector::from_mime_config(
         MimeConfig::from_config(&config).expect("precise config should parse"),
     );
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     detector
         .core_mut()
         .set_media_stream_classifier(Some(Arc::new(CountedClassifier(Arc::clone(&calls)))));
@@ -795,7 +794,7 @@ fn test_prefix_paths_skip_classifier_but_complete_content_uses_it() {
     );
     assert_eq!(
         0,
-        calls.load(Ordering::Relaxed),
+        calls.load_relaxed(),
         "bounded prefix must not invoke complete-content classifier"
     );
 
@@ -807,7 +806,7 @@ fn test_prefix_paths_skip_classifier_but_complete_content_uses_it() {
     );
     assert_eq!(
         1,
-        calls.load(Ordering::Relaxed),
+        calls.load_relaxed(),
         "complete-content detect should classify once"
     );
 
@@ -822,7 +821,7 @@ fn test_prefix_paths_skip_classifier_but_complete_content_uses_it() {
     );
     assert_eq!(
         1,
-        calls.load(Ordering::Relaxed),
+        calls.load_relaxed(),
         "detect_path must not invoke classifier on prefix"
     );
 
@@ -834,7 +833,7 @@ fn test_prefix_paths_skip_classifier_but_complete_content_uses_it() {
     assert!(matches!(error, MimeError::AsyncUnsupported));
     assert_eq!(
         1,
-        calls.load(Ordering::Relaxed),
+        calls.load_relaxed(),
         "async prefix must not invoke complete-content classifier"
     );
 }
@@ -854,7 +853,7 @@ fn test_prefer_filename_preserves_unique_webm_candidate_without_classification()
     let mut detector = RepositoryMimeDetector::from_mime_config(
         MimeConfig::from_config(&config).expect("precise config should parse"),
     );
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     detector
         .core_mut()
         .set_media_stream_classifier(Some(Arc::new(CountedClassifier(Arc::clone(&calls)))));
@@ -865,7 +864,7 @@ fn test_prefer_filename_preserves_unique_webm_candidate_without_classification()
             .detect(b"contents", Some("movie.webm"), MimeDetectionPolicy::PreferFilename)
             .expect("bytes detection should preserve unique filename candidate")
     );
-    assert_eq!(0, calls.load(Ordering::Relaxed));
+    assert_eq!(0, calls.load_relaxed());
 
     let mut reader = std::io::Cursor::new(b"contents".to_vec());
     assert_eq!(
@@ -874,7 +873,7 @@ fn test_prefer_filename_preserves_unique_webm_candidate_without_classification()
             .detect_reader(&mut reader, Some("movie.webm"), MimeDetectionPolicy::PreferFilename)
             .expect("reader detection should preserve unique filename candidate")
     );
-    assert_eq!(0, calls.load(Ordering::Relaxed));
+    assert_eq!(0, calls.load_relaxed());
 
     let mut file = LocalFileSystem::host()
         .expect("Host filesystem should open")
@@ -887,7 +886,7 @@ fn test_prefer_filename_preserves_unique_webm_candidate_without_classification()
             .detect_file(file.path(), MimeDetectionPolicy::PreferFilename)
             .expect("file detection should preserve unique filename candidate")
     );
-    assert_eq!(0, calls.load(Ordering::Relaxed));
+    assert_eq!(0, calls.load_relaxed());
 
     let sync_spi = PrefixFileSystemSpi::hierarchical(b"contents".to_vec());
     let sync_fs = FileSystem::from_spi(sync_spi).expect("sync filesystem fixture");
@@ -898,7 +897,7 @@ fn test_prefer_filename_preserves_unique_webm_candidate_without_classification()
             .detect_path(&sync_fs, &sync_path, 16, MimeDetectionPolicy::PreferFilename)
             .expect("sync provider detection should preserve unique filename candidate")
     );
-    assert_eq!(0, calls.load(Ordering::Relaxed));
+    assert_eq!(0, calls.load_relaxed());
 
     let async_spi = PrefixAsyncFileSystemSpi::new(b"contents");
     let async_fs = AsyncFileSystem::from_spi(async_spi).expect("async filesystem fixture");
@@ -908,7 +907,7 @@ fn test_prefer_filename_preserves_unique_webm_candidate_without_classification()
         run_ready(detector.detect_async_path(&async_fs, &async_path, 16, MimeDetectionPolicy::PreferFilename))
             .expect("async provider detection should preserve unique filename candidate")
     );
-    assert_eq!(0, calls.load(Ordering::Relaxed));
+    assert_eq!(0, calls.load_relaxed());
 
     assert_eq!(
         Some("video/webm".to_owned()),
@@ -916,7 +915,7 @@ fn test_prefer_filename_preserves_unique_webm_candidate_without_classification()
             .detect_prefix(b"contents", Some("movie.webm"), MimeDetectionPolicy::PreferFilename)
             .expect("prefix detection should preserve unique filename candidate")
     );
-    assert_eq!(0, calls.load(Ordering::Relaxed));
+    assert_eq!(0, calls.load_relaxed());
 }
 
 #[test]

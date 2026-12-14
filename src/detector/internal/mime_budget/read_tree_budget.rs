@@ -6,10 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use super::ReadCounters;
 
@@ -17,7 +16,7 @@ use super::ReadCounters;
 #[derive(Debug)]
 pub(in crate::detector) struct ReadTreeBudget {
     /// Maximum bytes shared by the root operation and all descendants.
-    pub(super) limit: AtomicU64,
+    pub(super) limit: Atomic<u64>,
     /// Committed and reserved bytes charged to the shared tree.
     pub(super) counters: Mutex<ReadCounters>,
     /// Serializes the first real binding with reads from borrowed contexts.
@@ -35,7 +34,7 @@ impl ReadTreeBudget {
     #[must_use = "the read budget must be retained for its operation scopes"]
     pub(in crate::detector) fn new(limit: u64) -> Arc<Self> {
         Arc::new(Self {
-            limit: AtomicU64::new(limit),
+            limit: Atomic::<u64>::new(limit),
             counters: Mutex::new(ReadCounters::default()),
             binding: Mutex::new(()),
         })
@@ -58,13 +57,13 @@ impl ReadTreeBudget {
     pub(in crate::detector) fn select_limit_before_reads(&self, limit: u64) {
         let counters = self.counters.lock().unwrap_or_else(|e| e.into_inner());
         if counters.consumed == 0 && counters.reserved == 0 {
-            self.limit.store(limit, Ordering::Release);
+            self.limit.store(limit);
         }
     }
 
     /// Returns the cumulative allowance selected for this tree.
     pub(in crate::detector) fn limit(&self) -> u64 {
-        self.limit.load(Ordering::Acquire)
+        self.limit.load()
     }
 }
 

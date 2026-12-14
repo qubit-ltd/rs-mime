@@ -7,11 +7,10 @@
 // =============================================================================
 //! Minimal filesystem provider used by path-prefix detector integration tests.
 
+use qubit_atomic::Atomic;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_fs::FsError;
 use qubit_fs::FsResult;
@@ -41,9 +40,9 @@ use qubit_io::Input;
 #[derive(Clone)]
 pub(crate) struct PrefixFileSystemSpi {
     content: Arc<Vec<u8>>,
-    opened: Arc<AtomicUsize>,
-    requested_read_bytes: Arc<AtomicUsize>,
-    stats: Arc<AtomicUsize>,
+    opened: Arc<Atomic<usize>>,
+    requested_read_bytes: Arc<Atomic<usize>>,
+    stats: Arc<Atomic<usize>>,
     semantics: PathSemantics,
     guaranteed_range: bool,
     range_length: Arc<Mutex<Option<u64>>>,
@@ -66,9 +65,9 @@ impl PrefixFileSystemSpi {
     fn new(content: Vec<u8>, semantics: PathSemantics) -> Self {
         Self {
             content: Arc::new(content),
-            opened: Arc::new(AtomicUsize::new(0)),
-            requested_read_bytes: Arc::new(AtomicUsize::new(0)),
-            stats: Arc::new(AtomicUsize::new(0)),
+            opened: Arc::new(Atomic::<usize>::new(0)),
+            requested_read_bytes: Arc::new(Atomic::<usize>::new(0)),
+            stats: Arc::new(Atomic::<usize>::new(0)),
             semantics,
             guaranteed_range: false,
             range_length: Arc::new(Mutex::new(None)),
@@ -79,21 +78,21 @@ impl PrefixFileSystemSpi {
     #[inline]
     #[must_use]
     pub(crate) fn stat_calls(&self) -> usize {
-        self.stats.load(Ordering::Relaxed)
+        self.stats.load_relaxed()
     }
 
     /// Returns the number of reader sessions opened by this provider.
     #[inline]
     #[must_use]
     pub(crate) fn opened(&self) -> usize {
-        self.opened.load(Ordering::Relaxed)
+        self.opened.load_relaxed()
     }
 
     /// Returns the total number of bytes requested from opened readers.
     #[inline]
     #[must_use]
     pub(crate) fn requested_read_bytes(&self) -> usize {
-        self.requested_read_bytes.load(Ordering::Relaxed)
+        self.requested_read_bytes.load_relaxed()
     }
 
     /// Returns the actual length received at the provider boundary.
@@ -136,7 +135,7 @@ impl FileSystemSpi for PrefixFileSystemSpi {
     }
 
     fn stat(&self, request: StatRequest<'_>) -> FsResult<StatResponse> {
-        self.stats.fetch_add(1, Ordering::Relaxed);
+        self.stats.relaxed().fetch_add(1);
         Err(
             FsError::new(FsErrorKind::Io, FsOperation::Stat, "stat is not supported by fixture")
                 .with_path(request.path().clone()),
@@ -144,7 +143,7 @@ impl FileSystemSpi for PrefixFileSystemSpi {
     }
 
     fn open_reader(&self, request: OpenReaderRequest<'_>) -> FsResult<OpenedReader> {
-        self.opened.fetch_add(1, Ordering::Relaxed);
+        self.opened.relaxed().fetch_add(1);
         let length = request.options().options().length();
         *self.range_length.lock().unwrap() = length;
         let maximum = usize::try_from(length.unwrap_or(u64::MAX))
@@ -166,14 +165,14 @@ impl FileSystemSpi for PrefixFileSystemSpi {
 
 struct PrefixReader {
     inner: Cursor<Vec<u8>>,
-    requested_read_bytes: Arc<AtomicUsize>,
+    requested_read_bytes: Arc<Atomic<usize>>,
 }
 
 impl Input for PrefixReader {
     type Item = u8;
 
     unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> std::io::Result<usize> {
-        self.requested_read_bytes.fetch_add(count, Ordering::Relaxed);
+        self.requested_read_bytes.relaxed().fetch_add(count);
         std::io::Read::read(&mut self.inner, &mut output[index..index + count])
     }
 }

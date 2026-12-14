@@ -210,11 +210,10 @@ pub(in crate::detector) fn select_candidates(
 
 #[cfg(test)]
 mod cooperative_matcher_tests {
+    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -402,7 +401,7 @@ mod cooperative_matcher_tests {
         let input = Arc::new(vec![b'X'; 65_540]);
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
-        let probe_polled = Arc::new(AtomicBool::new(false));
+        let probe_polled = Arc::new(Atomic::<bool>::new(false));
         let mut operation = block_on(group.try_submit_async(Default::default(), {
             let probe_polled = Arc::clone(&probe_polled);
             move |scope| async move {
@@ -412,7 +411,7 @@ mod cooperative_matcher_tests {
                     let result = matching.as_mut().poll(cx);
                     if result.is_pending() && !stop_requested {
                         stop_requested = true;
-                        probe_polled.store(true, Ordering::SeqCst);
+                        probe_polled.store_seq_cst(true);
                         let _ = scope.context().request_stop(StopReason::UserCancelled);
                     }
                     result
@@ -424,7 +423,7 @@ mod cooperative_matcher_tests {
         .unwrap();
         let outcome = block_on(operation.wait_outcome()).unwrap();
         assert!(
-            probe_polled.load(Ordering::SeqCst),
+            probe_polled.load_seq_cst(),
             "the matcher should yield within a single wide rule"
         );
         assert!(matches!(outcome, OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled));
@@ -443,7 +442,7 @@ mod cooperative_matcher_tests {
         let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
         let mut stop_response_samples_ns = Vec::new();
         for _ in 0..5 {
-            let probe_polled = Arc::new(AtomicBool::new(false));
+            let probe_polled = Arc::new(Atomic::<bool>::new(false));
             let stop_requested_at = Arc::new(Mutex::new(None::<Instant>));
             let mut operation = block_on(group.try_submit_async(Default::default(), {
                 let probe_polled = Arc::clone(&probe_polled);
@@ -456,7 +455,7 @@ mod cooperative_matcher_tests {
                         let result = matching.as_mut().poll(cx);
                         if result.is_pending() && !stop_requested {
                             stop_requested = true;
-                            probe_polled.store(true, Ordering::SeqCst);
+                            probe_polled.store_seq_cst(true);
                             *stop_requested_at.lock().unwrap() = Some(Instant::now());
                             let _ = scope.context().request_stop(StopReason::UserCancelled);
                         }
@@ -469,7 +468,7 @@ mod cooperative_matcher_tests {
             .unwrap();
             let outcome = block_on(operation.wait_outcome()).unwrap();
             assert!(
-                probe_polled.load(Ordering::SeqCst),
+                probe_polled.load_seq_cst(),
                 "the matcher should yield while traversing a wide shallow branch"
             );
             assert!(matches!(outcome, OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled));

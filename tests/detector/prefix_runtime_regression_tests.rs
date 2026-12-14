@@ -6,12 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -40,12 +39,12 @@ use qubit_spi::ProviderMetadata;
 
 struct TestDeadlineClock {
     domain: qubit_operation::ClockDomainId,
-    ticks: std::sync::atomic::AtomicU64,
+    ticks: Atomic<u64>,
 }
 
 impl qubit_operation::ClockSource for TestDeadlineClock {
     fn now(&self) -> qubit_operation::MonotonicTime {
-        qubit_operation::MonotonicTime::new(self.domain, self.ticks.load(Ordering::Acquire))
+        qubit_operation::MonotonicTime::new(self.domain, self.ticks.load())
     }
 
     fn register_deadline(
@@ -67,8 +66,8 @@ impl qubit_operation::TimerRegistration for TestTimerRegistration {
 struct PrefixProvider {
     requirement: usize,
     managed_reads: bool,
-    observed: Arc<AtomicUsize>,
-    calls: Arc<AtomicUsize>,
+    observed: Arc<Atomic<usize>>,
+    calls: Arc<Atomic<usize>>,
 }
 
 impl ProviderMetadata for PrefixProvider {
@@ -96,8 +95,8 @@ impl AsyncMimeDetectorProvider for PrefixProvider {
 struct PrefixBackend {
     requirement: usize,
     managed_reads: bool,
-    observed: Arc<AtomicUsize>,
-    calls: Arc<AtomicUsize>,
+    observed: Arc<Atomic<usize>>,
+    calls: Arc<Atomic<usize>>,
 }
 
 impl AsyncMimeDetectorBackend for PrefixBackend {
@@ -119,7 +118,7 @@ impl AsyncMimeDetectorBackend for PrefixBackend {
         input: BorrowedMimeInput<'a>,
         _options: &'a MimeOperationOptions,
     ) -> MimeFuture<'a, MimeCandidates> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         Box::pin(async move {
             let count = if self.managed_reads {
                 let BorrowedMimeInput::ManagedProvider { session, .. } = input else {
@@ -134,7 +133,7 @@ impl AsyncMimeDetectorBackend for PrefixBackend {
                 assert_eq!(extent, InputExtent::Prefix);
                 content.len()
             };
-            self.observed.store(count, Ordering::SeqCst);
+            self.observed.store_seq_cst(count);
             Ok(MimeCandidates {
                 candidates: Vec::new(),
                 inspected_extent: InspectedExtent::Prefix(count),
@@ -147,7 +146,7 @@ impl AsyncMimeDetectorBackend for PrefixBackend {
 
 #[derive(Debug)]
 struct CompleteProvider {
-    observed: Arc<AtomicUsize>,
+    observed: Arc<Atomic<usize>>,
 }
 
 impl ProviderMetadata for CompleteProvider {
@@ -170,7 +169,7 @@ impl AsyncMimeDetectorProvider for CompleteProvider {
 
 #[derive(Debug)]
 struct CompleteBackend {
-    observed: Arc<AtomicUsize>,
+    observed: Arc<Atomic<usize>>,
 }
 
 struct ParentChildAccountingProvider {
@@ -360,7 +359,7 @@ impl AsyncMimeDetectorBackend for CompleteBackend {
             let mut second = [0; 4];
             let first_count = session.read_at(0, &mut first).await?;
             let second_count = session.read_at(0, &mut second).await?;
-            self.observed.store(first_count + second_count, Ordering::SeqCst);
+            self.observed.store_seq_cst(first_count + second_count);
             Ok(MimeCandidates {
                 candidates: Vec::new(),
                 inspected_extent: InspectedExtent::RandomAccessSamples,
@@ -382,8 +381,8 @@ fn test_managed_prefix_backend_observes_static_cap_and_natural_eof() {
         let services =
             MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
         services.prepare().unwrap();
-        let observed = Arc::new(AtomicUsize::new(usize::MAX));
-        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+        let calls = Arc::new(Atomic::<usize>::new(0));
         let registry = MimeDetectorRegistry::default();
         registry
             .register_async_provider(PrefixProvider {
@@ -423,11 +422,11 @@ fn test_managed_prefix_backend_observes_static_cap_and_natural_eof() {
             other => panic!("{name} prefix operation failed: {other:?}"),
         }
         assert_eq!(
-            observed.load(Ordering::SeqCst),
+            observed.load_seq_cst(),
             expected,
             "backend input length for {name}"
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "positive control for {name}");
+        assert_eq!(calls.load_seq_cst(), 1, "positive control for {name}");
         let shutdown = services.shutdown();
         assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
         assert!(shutdown.stop_services().unwrap().services_stopped);
@@ -445,8 +444,8 @@ fn test_automatic_prefix_backend_observes_static_cap_and_natural_eof() {
         let services =
             MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
         services.prepare().unwrap();
-        let observed = Arc::new(AtomicUsize::new(usize::MAX));
-        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+        let calls = Arc::new(Atomic::<usize>::new(0));
         let registry = MimeDetectorRegistry::default();
         registry
             .register_async_provider(PrefixProvider {
@@ -487,11 +486,11 @@ fn test_automatic_prefix_backend_observes_static_cap_and_natural_eof() {
             other => panic!("{name} automatic prefix operation failed: {other:?}"),
         }
         assert_eq!(
-            observed.load(Ordering::SeqCst),
+            observed.load_seq_cst(),
             expected,
             "backend input length for {name}"
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "positive control for {name}");
+        assert_eq!(calls.load_seq_cst(), 1, "positive control for {name}");
         let shutdown = services.shutdown();
         assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
         assert!(shutdown.stop_services().unwrap().services_stopped);
@@ -505,7 +504,7 @@ fn test_complete_managed_provider_reports_repeated_same_object_reads() {
     let services =
         MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
     services.prepare().unwrap();
-    let observed = Arc::new(AtomicUsize::new(usize::MAX));
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(CompleteProvider {
@@ -544,7 +543,7 @@ fn test_complete_managed_provider_reports_repeated_same_object_reads() {
     }
     assert_eq!(
         8,
-        observed.load(Ordering::SeqCst),
+        observed.load_seq_cst(),
         "overlapping successful reads count twice"
     );
     let shutdown = services.shutdown();
@@ -655,8 +654,8 @@ fn test_automatic_prefix_stops_before_second_read_after_first_read_requests_stop
         .register_async_provider(PrefixProvider {
             requirement: 8,
             managed_reads: false,
-            observed: Arc::new(AtomicUsize::new(usize::MAX)),
-            calls: Arc::new(AtomicUsize::new(0)),
+            observed: Arc::new(Atomic::<usize>::new(usize::MAX)),
+            calls: Arc::new(Atomic::<usize>::new(0)),
         })
         .unwrap();
     let runtime = MimeRuntime::builtin()
@@ -705,7 +704,7 @@ fn test_automatic_prefix_stops_before_second_read_after_first_read_requests_stop
     }
     assert_eq!(
         1,
-        read_calls.load(Ordering::SeqCst),
+        read_calls.load_seq_cst(),
         "no second provider read starts after stop"
     );
     let shutdown = services.shutdown();
@@ -720,13 +719,13 @@ fn test_managed_session_open_deadline_skips_extension_backend() {
     let services =
         MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
     services.prepare().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(PrefixProvider {
             requirement: 8,
             managed_reads: true,
-            observed: Arc::new(AtomicUsize::new(usize::MAX)),
+            observed: Arc::new(Atomic::<usize>::new(usize::MAX)),
             calls: Arc::clone(&calls),
         })
         .unwrap();
@@ -741,11 +740,11 @@ fn test_managed_session_open_deadline_skips_extension_backend() {
     let domain = qubit_operation::ClockDomainId::new_unique();
     let clock = Arc::new(TestDeadlineClock {
         domain,
-        ticks: std::sync::atomic::AtomicU64::new(0),
+        ticks: Atomic::<u64>::new(0),
     });
     let clock_after_open = Arc::clone(&clock);
     let hook: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        clock_after_open.ticks.store(5, Ordering::Release);
+        clock_after_open.ticks.store(5);
     });
     let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec()).with_open_hook(hook);
     let filesystem = qubit_fs::AsyncFileSystem::from_spi(filesystem).unwrap();
@@ -779,7 +778,7 @@ fn test_managed_session_open_deadline_skips_extension_backend() {
         }
         other => panic!("managed open should preserve the deadline outcome: {other:?}"),
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "extension backend must not be called");
+    assert_eq!(calls.load_seq_cst(), 0, "extension backend must not be called");
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
     assert!(shutdown.stop_services().unwrap().services_stopped);
@@ -792,13 +791,13 @@ fn test_automatic_prefix_deadline_after_final_read_skips_extension_backend() {
     let services =
         MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
     services.prepare().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(PrefixProvider {
             requirement: 4,
             managed_reads: false,
-            observed: Arc::new(AtomicUsize::new(usize::MAX)),
+            observed: Arc::new(Atomic::<usize>::new(usize::MAX)),
             calls: Arc::clone(&calls),
         })
         .unwrap();
@@ -813,11 +812,11 @@ fn test_automatic_prefix_deadline_after_final_read_skips_extension_backend() {
     let domain = qubit_operation::ClockDomainId::new_unique();
     let clock = Arc::new(TestDeadlineClock {
         domain,
-        ticks: std::sync::atomic::AtomicU64::new(0),
+        ticks: Atomic::<u64>::new(0),
     });
     let clock_after_read = Arc::clone(&clock);
     let hook: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        clock_after_read.ticks.store(5, Ordering::Release);
+        clock_after_read.ticks.store(5);
     });
     let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec()).with_first_read_hook(4, hook);
     let read_calls = Arc::clone(&filesystem.read_calls);
@@ -858,11 +857,11 @@ fn test_automatic_prefix_deadline_after_final_read_skips_extension_backend() {
         other => panic!("automatic prefix should preserve the deadline outcome: {other:?}"),
     }
     assert_eq!(
-        read_calls.load(Ordering::SeqCst),
+        read_calls.load_seq_cst(),
         1,
         "the full prefix was delivered in one read"
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "extension backend must not be called");
+    assert_eq!(calls.load_seq_cst(), 0, "extension backend must not be called");
     let shutdown = services.shutdown();
     assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
     assert!(shutdown.stop_services().unwrap().services_stopped);
@@ -880,8 +879,8 @@ fn test_automatic_prefix_deadline_after_first_read_blocks_second_read() {
         .register_async_provider(PrefixProvider {
             requirement: 8,
             managed_reads: false,
-            observed: Arc::new(AtomicUsize::new(usize::MAX)),
-            calls: Arc::new(AtomicUsize::new(0)),
+            observed: Arc::new(Atomic::<usize>::new(usize::MAX)),
+            calls: Arc::new(Atomic::<usize>::new(0)),
         })
         .unwrap();
     let runtime = MimeRuntime::builtin()
@@ -895,11 +894,11 @@ fn test_automatic_prefix_deadline_after_first_read_blocks_second_read() {
     let domain = qubit_operation::ClockDomainId::new_unique();
     let clock = Arc::new(TestDeadlineClock {
         domain,
-        ticks: std::sync::atomic::AtomicU64::new(0),
+        ticks: Atomic::<u64>::new(0),
     });
     let clock_after_read = Arc::clone(&clock);
     let hook: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        clock_after_read.ticks.store(5, Ordering::Release);
+        clock_after_read.ticks.store(5);
     });
     let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec()).with_first_read_hook(1, hook);
     let read_calls = Arc::clone(&filesystem.read_calls);
@@ -936,7 +935,7 @@ fn test_automatic_prefix_deadline_after_first_read_blocks_second_read() {
     }
     assert_eq!(
         1,
-        read_calls.load(Ordering::SeqCst),
+        read_calls.load_seq_cst(),
         "no second provider read starts after deadline"
     );
     let shutdown = services.shutdown();
@@ -951,14 +950,14 @@ fn test_managed_prefix_owned_budget_rejection_returns_prefix_input() {
     let services =
         MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
     services.prepare().unwrap();
-    let observed = Arc::new(AtomicUsize::new(usize::MAX));
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
     let registry = MimeDetectorRegistry::default();
     registry
         .register_async_provider(PrefixProvider {
             requirement: 8,
             managed_reads: true,
             observed,
-            calls: Arc::new(AtomicUsize::new(0)),
+            calls: Arc::new(Atomic::<usize>::new(0)),
         })
         .unwrap();
     let runtime = MimeRuntime::builtin()
@@ -998,7 +997,7 @@ struct PrefixFileSystem {
     properties: qubit_fs::spi::ProviderProperties,
     content: Vec<u8>,
     max_read: usize,
-    read_calls: Arc<AtomicUsize>,
+    read_calls: Arc<Atomic<usize>>,
     first_read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     open_hook: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -1034,7 +1033,7 @@ impl PrefixFileSystem {
             .unwrap(),
             content,
             max_read: usize::MAX,
-            read_calls: Arc::new(AtomicUsize::new(0)),
+            read_calls: Arc::new(Atomic::<usize>::new(0)),
             first_read_hook: None,
             open_hook: None,
         }
@@ -1134,7 +1133,7 @@ struct PrefixInput {
     content: Vec<u8>,
     offset: usize,
     max_read: usize,
-    read_calls: Arc<AtomicUsize>,
+    read_calls: Arc<Atomic<usize>>,
     first_read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -1153,7 +1152,7 @@ impl qubit_io::AsyncInput for PrefixInput {
             .min(self.content.len().saturating_sub(self.offset));
         output[index..index + read].copy_from_slice(&self.content[self.offset..self.offset + read]);
         self.offset += read;
-        if self.read_calls.fetch_add(1, Ordering::SeqCst) == 0
+        if self.read_calls.seq_cst().fetch_add(1) == 0
             && let Some(hook) = &self.first_read_hook
         {
             hook();
