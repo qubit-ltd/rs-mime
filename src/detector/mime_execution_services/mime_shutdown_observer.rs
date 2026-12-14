@@ -7,8 +7,6 @@
 // =============================================================================
 //! Repeatable observer for MIME service shutdown and group drain.
 
-use std::sync::atomic::Ordering;
-
 use qubit_operation::RecoveryHandle;
 use qubit_operation::ShutdownMode;
 use qubit_operation::ShutdownReport;
@@ -62,7 +60,7 @@ impl MimeShutdownObserver {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         MimeShutdownSnapshot {
-            operations_settled: self.services.operations_settled.load(Ordering::Acquire),
+            operations_settled: self.services.operations_settled.load(),
             services_stopped: self.services.lifecycle() == MimeServiceLifecycle::Stopped,
             unresolved_recoveries: self.services.unresolved_recovery_count(),
             group: handle.map(|value| value.snapshot()),
@@ -104,7 +102,7 @@ impl MimeShutdownObserver {
                     continue;
                 }
                 let observers = self.services.observers.lock().unwrap_or_else(|e| e.into_inner());
-                let generation = self.services.settlement_generation.load(Ordering::Acquire);
+                let generation = self.services.settlement_generation.load();
                 let pending = observers.clone();
                 drop(observers);
                 drop(submissions);
@@ -120,7 +118,7 @@ impl MimeShutdownObserver {
                 continue;
             }
             let observers = self.services.observers.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = generation != self.services.settlement_generation.load(Ordering::Acquire);
+            let changed = generation != self.services.settlement_generation.load();
             let unsettled = observers
                 .iter()
                 .any(|observer| observer.snapshot().settlement.is_none());
@@ -129,7 +127,7 @@ impl MimeShutdownObserver {
                 drop(submissions);
                 continue;
             }
-            self.services.operations_settled.store(true, Ordering::Release);
+            self.services.operations_settled.store(true);
             drop(observers);
             drop(submissions);
             return Ok(self.snapshot());
@@ -176,18 +174,18 @@ impl MimeShutdownObserver {
             if self.services.lifecycle() == MimeServiceLifecycle::Stopped {
                 return Ok(self.snapshot());
             }
-            if self.services.stopping.swap(true, Ordering::AcqRel) {
+            if self.services.stopping.swap(true) {
                 return Err(crate::MimeError::OperationShutdownPending);
             }
             _stop = StopPermit {
                 stopping: &self.services.stopping,
             };
-            if self.services.preparing.load(Ordering::Acquire) {
+            if self.services.preparing.load() {
                 return Err(crate::MimeError::OperationShutdownPending);
             }
             let submissions = self.services.submission_guard();
             // Freeze MIME-mediated submissions before running any group action.
-            self.services.admission_frozen.store(true, Ordering::Release);
+            self.services.admission_frozen.store(true);
             drop(submissions);
         }
         // close_admission can wake arbitrary waiters. Repeat it on every retry
@@ -196,7 +194,7 @@ impl MimeShutdownObserver {
         self.services.root_group.close_admission();
         {
             let _lifecycle = self.services.lifecycle_lock.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.services.operations_settled.load(Ordering::Acquire) {
+            if !self.services.operations_settled.load() {
                 return Err(crate::MimeError::OperationShutdownPending);
             }
             if self.services.has_admissions() {
@@ -235,7 +233,7 @@ impl MimeShutdownObserver {
         let _lifecycle = self.services.lifecycle_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.services
             .lifecycle
-            .store(MimeServiceLifecycle::Stopped as u8, Ordering::Release);
+            .store(MimeServiceLifecycle::Stopped as u8);
         Ok(self.snapshot())
     }
 
@@ -282,6 +280,7 @@ mod tests {
     use std::thread;
     use std::thread::Thread;
 
+    use qubit_atomic::Atomic;
     use qubit_local_files::LocalFileSystem;
     use qubit_local_files::options::LocalTempFileOptions;
     use qubit_local_files::policy::LocalPrivacyRequirement;
@@ -327,7 +326,7 @@ mod tests {
         worker_port: Arc<FixedMimeExecutionPort>,
         during_prepare: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         shutdown_calls: Arc<AtomicUsize>,
-        prepare_error: AtomicBool,
+        prepare_error: Atomic<bool>,
     }
 
     struct ReleaseOnDrop(mpsc::Sender<()>);
@@ -401,7 +400,7 @@ mod tests {
             if let Some(callback) = callback {
                 callback();
             }
-            if self.prepare_error.swap(false, Ordering::SeqCst) {
+            if self.prepare_error.seq_cst().swap(false) {
                 return Err(MimeError::ExecutionServicesRequired);
             }
             Ok(())
@@ -672,7 +671,7 @@ mod tests {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(None),
             shutdown_calls: Arc::clone(&shutdown_calls),
-            prepare_error: AtomicBool::new(false),
+            prepare_error: Atomic::new(false),
         });
         let services =
             MimeExecutionServices::new(manager, group, Arc::clone(&execution) as Arc<dyn MimeExecutionPort>, 16)
@@ -792,7 +791,7 @@ mod tests {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(Some(Box::new(|| panic!("first prepare panics")))),
             shutdown_calls: Arc::new(AtomicUsize::new(0)),
-            prepare_error: AtomicBool::new(false),
+            prepare_error: Atomic::new(false),
         });
         let services = MimeExecutionServices::new(manager, group, execution, 16).unwrap();
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| services.prepare())).is_err());
@@ -810,7 +809,7 @@ mod tests {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(None),
             shutdown_calls: Arc::new(AtomicUsize::new(0)),
-            prepare_error: AtomicBool::new(true),
+            prepare_error: Atomic::new(true),
         });
         let services =
             MimeExecutionServices::new(manager, group, Arc::clone(&execution) as Arc<dyn MimeExecutionPort>, 16)
@@ -837,7 +836,7 @@ mod tests {
             worker_port: Arc::new(FixedMimeExecutionPort::new(1, 1)),
             during_prepare: Mutex::new(None),
             shutdown_calls: Arc::new(AtomicUsize::new(0)),
-            prepare_error: AtomicBool::new(false),
+            prepare_error: Atomic::new(false),
         });
         let services =
             MimeExecutionServices::new(manager, group, Arc::clone(&execution) as Arc<dyn MimeExecutionPort>, 16)
