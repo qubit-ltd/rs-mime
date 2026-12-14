@@ -52,6 +52,8 @@ pub struct MeteredReadSession {
     operation_context: OperationContext,
     /// The maximum number of bytes any individual read may deliver.
     payload_limit: usize,
+    /// Remaining logical prefix bytes for sequential prefix sessions.
+    logical_window_remaining: Option<usize>,
     /// The next sequential offset, advanced only by successful sequential
     /// reads.
     next_offset: u64,
@@ -69,6 +71,8 @@ impl MeteredReadSession {
     /// - `read_tree` supplies the shared ancestor read allowance.
     /// - `request_limit` caps bytes delivered by this session.
     /// - `payload_limit` caps each individual read.
+    /// - `logical_window` limits sequential bytes without limiting the request
+    ///   or ancestor budgets; exhaustion returns zero without provider I/O.
     ///
     /// # Errors
     ///
@@ -81,6 +85,7 @@ impl MeteredReadSession {
         operation_context: OperationContext,
         request_limit: u64,
         payload_limit: usize,
+        logical_window: Option<usize>,
     ) -> MimeResult<Self> {
         ensure_active(&operation_context)?;
         let reader = file_system
@@ -94,6 +99,7 @@ impl MeteredReadSession {
             operation_context,
             request_limit,
             payload_limit,
+            logical_window,
         ))
     }
 
@@ -133,6 +139,7 @@ impl MeteredReadSession {
             operation_context,
             request_limit,
             payload_limit,
+            None,
         ))
     }
 
@@ -153,6 +160,7 @@ impl MeteredReadSession {
         operation_context: OperationContext,
         request_limit: u64,
         payload_limit: usize,
+        logical_window_remaining: Option<usize>,
     ) -> Self {
         let request_remaining = request_limit.min(services.max_read_bytes);
         Self {
@@ -162,6 +170,7 @@ impl MeteredReadSession {
             operation_context,
             request_remaining,
             payload_limit,
+            logical_window_remaining,
             next_offset: 0,
         }
     }
@@ -169,8 +178,9 @@ impl MeteredReadSession {
     /// Reads the next bytes from the opened object.
     ///
     /// Empty output returns zero without observing EOF. A nonempty read is
-    /// clipped to the fixed work-buffer size, remaining request allowance,
-    /// and all ancestor and service read-tree allowances.
+    /// clipped to the fixed work-buffer size, logical prefix window, remaining
+    /// request allowance, and all ancestor and service read-tree allowances.
+    /// A zero return can indicate logical prefix exhaustion or provider EOF.
     ///
     /// # Parameters
     ///
@@ -238,13 +248,22 @@ impl MeteredReadSession {
     ///
     /// Returns an allocation, provider, or budget error without transferring
     /// partial scratch contents to `output`.
-    async fn read_at_inner(&mut self, offset: u64, output: &mut [u8], advance: bool) -> MimeResult<usize> {
+    async fn read_at_inner(
+        &mut self,
+        offset: u64,
+        output: &mut [u8],
+        advance: bool,
+    ) -> MimeResult<usize> {
+        if advance && self.logical_window_remaining == Some(0) {
+            return Ok(0);
+        }
         ensure_active(&self.operation_context)?;
         let available = self.request_remaining.min(self.read_tree.remaining());
         let ask = output
             .len()
             .min(MAX_READ_CHUNK)
             .min(self.payload_limit)
+            .min(self.logical_window_remaining.unwrap_or(usize::MAX))
             .min(usize::try_from(available).unwrap_or(usize::MAX));
         if ask == 0 {
             return Err(MimeError::BudgetExceeded {
@@ -294,6 +313,9 @@ impl MeteredReadSession {
         self.request_remaining -= count_u64;
         if advance {
             self.next_offset = self.next_offset.saturating_add(count_u64);
+            if let Some(remaining) = &mut self.logical_window_remaining {
+                *remaining -= count;
+            }
         }
         Ok(count)
     }

@@ -124,8 +124,21 @@ impl AsyncMimeDetectorBackend for PrefixBackend {
                 let BorrowedMimeInput::ManagedProvider { session, .. } = input else {
                     panic!("managed prefix backend must receive the opened read session")
                 };
-                let mut bytes = vec![0; self.requirement];
-                session.read(&mut bytes).await?
+                if self.requirement == 1 {
+                    let mut total = 0;
+                    for _ in 0..8 {
+                        let mut bytes = [0; 8];
+                        let count = session.read(&mut bytes).await?;
+                        total += count;
+                        if count == 0 {
+                            break;
+                        }
+                    }
+                    total
+                } else {
+                    let mut bytes = vec![0; self.requirement];
+                    session.read(&mut bytes).await?
+                }
             } else {
                 let BorrowedMimeInput::Bytes { content, extent, .. } = input else {
                     panic!("automatic prefix backend must receive bounded bytes")
@@ -427,6 +440,120 @@ fn test_managed_prefix_backend_observes_static_cap_and_natural_eof() {
         assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
         assert!(shutdown.stop_services().unwrap().services_stopped);
     }
+}
+
+#[test]
+fn test_managed_sequential_prefix_window_stops_repeated_reads_without_spending_extra_budget() {
+    let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
+    let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
+    let services =
+        MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
+    services.prepare().unwrap();
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+    let calls = Arc::new(Atomic::<usize>::new(0));
+    let registry = MimeDetectorRegistry::default();
+    registry
+        .register_async_provider(PrefixProvider {
+            requirement: 1,
+            managed_reads: true,
+            observed: Arc::clone(&observed),
+            calls: Arc::clone(&calls),
+        })
+        .unwrap();
+    let runtime = MimeRuntime::builtin()
+        .unwrap()
+        .with_execution_services(services.clone())
+        .with_async_provider_selection(
+            &registry,
+            &qubit_spi::ProviderSelection::named("prefix-runtime-test").unwrap(),
+        )
+        .unwrap();
+    let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec());
+    let provider_reads = Arc::clone(&filesystem.read_calls);
+    let filesystem = qubit_fs::AsyncFileSystem::from_spi(filesystem).unwrap();
+    let mut operation = runtime
+        .try_submit_detection(
+            OwnedMimeInput::Provider {
+                file_system: Arc::new(filesystem),
+                path: qubit_fs::Path::parse("/input").unwrap(),
+            },
+            MimeOperationOptions {
+                max_buffer_bytes: Some(8),
+                max_read_bytes: Some(8),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|failure| panic!("managed prefix operation rejected: {:?}", failure.reason));
+
+    match block_on(operation.wait_outcome()).unwrap() {
+        qubit_operation::OperationOutcome::Succeeded(report) => {
+            assert_eq!(report.inspected_extent, InspectedExtent::Prefix(1));
+            assert_eq!(report.budget.bytes_read, 1, "ancestor read meter");
+        }
+        other => panic!("managed prefix operation failed: {other:?}"),
+    }
+    assert_eq!(observed.load_seq_cst(), 1, "backend receives at most the logical window");
+    assert_eq!(provider_reads.load_seq_cst(), 1, "window exhaustion does not call the provider again");
+    assert_eq!(calls.load_seq_cst(), 1);
+    let shutdown = services.shutdown();
+    assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
+    assert!(shutdown.stop_services().unwrap().services_stopped);
+}
+
+#[test]
+fn test_managed_sequential_zero_prefix_window_skips_provider_reads() {
+    let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
+    let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
+    let services =
+        MimeExecutionServices::new(manager, group, Arc::new(FixedMimeExecutionPort::new(1, 2)), 1024).unwrap();
+    services.prepare().unwrap();
+    let observed = Arc::new(Atomic::<usize>::new(usize::MAX));
+    let registry = MimeDetectorRegistry::default();
+    registry
+        .register_async_provider(PrefixProvider {
+            requirement: 0,
+            managed_reads: true,
+            observed: Arc::clone(&observed),
+            calls: Arc::new(Atomic::<usize>::new(0)),
+        })
+        .unwrap();
+    let runtime = MimeRuntime::builtin()
+        .unwrap()
+        .with_execution_services(services.clone())
+        .with_async_provider_selection(
+            &registry,
+            &qubit_spi::ProviderSelection::named("prefix-runtime-test").unwrap(),
+        )
+        .unwrap();
+    let filesystem = PrefixFileSystem::new(b"abcdefgh".to_vec());
+    let provider_reads = Arc::clone(&filesystem.read_calls);
+    let filesystem = qubit_fs::AsyncFileSystem::from_spi(filesystem).unwrap();
+    let mut operation = runtime
+        .try_submit_detection(
+            OwnedMimeInput::Provider {
+                file_system: Arc::new(filesystem),
+                path: qubit_fs::Path::parse("/input").unwrap(),
+            },
+            MimeOperationOptions {
+                max_buffer_bytes: Some(8),
+                max_read_bytes: Some(8),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|failure| panic!("zero-prefix operation rejected: {:?}", failure.reason));
+
+    match block_on(operation.wait_outcome()).unwrap() {
+        qubit_operation::OperationOutcome::Succeeded(report) => {
+            assert_eq!(report.inspected_extent, InspectedExtent::Prefix(0));
+            assert_eq!(report.budget.bytes_read, 0);
+        }
+        other => panic!("zero-prefix operation failed: {other:?}"),
+    }
+    assert_eq!(observed.load_seq_cst(), 0);
+    assert_eq!(provider_reads.load_seq_cst(), 0, "zero window performs no provider I/O");
+    let shutdown = services.shutdown();
+    assert!(block_on(shutdown.wait_services_settled()).unwrap().operations_settled);
+    assert!(shutdown.stop_services().unwrap().services_stopped);
 }
 
 #[test]
