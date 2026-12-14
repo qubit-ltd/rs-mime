@@ -1673,6 +1673,115 @@ impl AsyncMimeDetectorProvider for AsyncTestProvider {
 #[derive(Debug)]
 struct AsyncTestBackend(Arc<Atomic<usize>>);
 
+#[derive(Debug)]
+struct OrderedCandidatesProvider(Vec<MimeCandidate>);
+
+impl ProviderMetadata for OrderedCandidatesProvider {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor::new(ProviderId::new("ordered-candidates").unwrap())
+    }
+}
+
+impl AsyncMimeDetectorProvider for OrderedCandidatesProvider {
+    fn create_async_backend(
+        &self,
+        _config: &MimeConfig,
+        _services: &MimeExecutionServices,
+    ) -> Result<Arc<dyn AsyncMimeDetectorBackend>, MimeError> {
+        Ok(Arc::new(OrderedCandidatesBackend(self.0.clone())))
+    }
+}
+
+#[derive(Debug)]
+struct OrderedCandidatesBackend(Vec<MimeCandidate>);
+
+impl AsyncMimeDetectorBackend for OrderedCandidatesBackend {
+    fn content_requirement(&self) -> ContentRequirement {
+        ContentRequirement::Prefix(1)
+    }
+
+    fn random_access_capability(&self) -> RandomAccessCapability {
+        RandomAccessCapability::Unsupported
+    }
+
+    fn guess_content_in<'a>(
+        &'a self,
+        _scope: &'a qubit_operation::OperationScope,
+        input: BorrowedMimeInput<'a>,
+        _options: &'a MimeOperationOptions,
+    ) -> MimeFuture<'a, MimeCandidates> {
+        Box::pin(async move {
+            let inspected = match input {
+                BorrowedMimeInput::Bytes { content, .. } => content.len(),
+                _ => panic!("prefix provider should receive bytes"),
+            };
+            Ok(MimeCandidates {
+                candidates: self.0.clone(),
+                inspected_extent: InspectedExtent::Prefix(inspected),
+                retained_prefix: Vec::new(),
+                staging_bytes: 0,
+            })
+        })
+    }
+}
+
+#[test]
+fn test_operation_provider_uses_candidate_position_for_rank_conflicts_and_ties() {
+    let cases = [
+        (
+            vec![
+                MimeCandidate { mime_type: "application/x-first".into(), rank: 9 },
+                MimeCandidate { mime_type: "application/x-lower-rank".into(), rank: 0 },
+            ],
+            "application/x-first",
+        ),
+        (
+            vec![
+                MimeCandidate { mime_type: "application/x-tie-first".into(), rank: 4 },
+                MimeCandidate { mime_type: "application/x-tie-second".into(), rank: 4 },
+            ],
+            "application/x-tie-first",
+        ),
+    ];
+    for (candidates, expected) in cases {
+        let registry = MimeDetectorRegistry::default();
+        registry.register_async_provider(OrderedCandidatesProvider(candidates)).unwrap();
+        let manager = qubit_operation::OperationManager::new(Default::default()).unwrap();
+        let group = manager.group(qubit_operation::GroupOptions { capacity: 2 }).unwrap();
+        let services = MimeExecutionServices::new(
+            manager,
+            group,
+            Arc::new(FixedMimeExecutionPort::new(1, 2)),
+            16,
+        )
+        .unwrap();
+        services.prepare().unwrap();
+        let runtime = MimeRuntime::builtin()
+            .unwrap()
+            .with_execution_services(services.clone())
+            .with_async_provider_selection(
+                &registry,
+                &qubit_spi::ProviderSelection::named("ordered-candidates").unwrap(),
+            )
+            .unwrap();
+        let operation = runtime
+            .try_submit_detection(
+                OwnedMimeInput::bytes(Arc::from(b"x".as_slice()), InputExtent::Complete),
+                MimeOperationOptions::default(),
+            )
+            .unwrap();
+        match block_on(operation.wait_outcome()).unwrap() {
+            qubit_operation::OperationOutcome::Succeeded(report) => {
+                assert_eq!(Some(expected), report.mime_type.as_deref());
+            }
+            other => panic!("ordered candidate operation should succeed: {other:?}"),
+        }
+        let shutdown = services.shutdown();
+        assert!(block_on(shutdown.wait_services_settled()).is_ok());
+        assert!(shutdown.stop_services().is_ok());
+    }
+}
+
 impl AsyncMimeDetectorBackend for AsyncTestBackend {
     fn content_requirement(&self) -> ContentRequirement {
         ContentRequirement::Prefix(4)

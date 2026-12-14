@@ -2741,8 +2741,9 @@ fn test_filename_short_circuit_rechecks_services_after_shutdown() {
         .with_execution_services(services.clone());
     let shutdown = services.shutdown();
 
+    let original = Arc::from(b"ignored".as_slice());
     let failure = match runtime.try_submit_detection(
-        OwnedMimeInput::bytes(Arc::from(b"ignored".as_slice()), InputExtent::Complete).with_filename("document.pdf"),
+        OwnedMimeInput::bytes(Arc::clone(&original), InputExtent::Complete).with_filename("document.pdf"),
         MimeOperationOptions {
             policy: qubit_mime::MimeDetectionPolicy::PreferFilename,
             ..Default::default()
@@ -2756,7 +2757,14 @@ fn test_filename_short_circuit_rechecks_services_after_shutdown() {
         failure.reason,
         qubit_mime::MimeSubmitRejection::ExecutionServicesRequired
     ));
-    assert!(matches!(failure.input, OwnedMimeInput::Bytes { .. }));
+    match failure.input {
+        OwnedMimeInput::Bytes { content, extent, filename } => {
+            assert!(Arc::ptr_eq(&original, &content));
+            assert_eq!(InputExtent::Complete, extent);
+            assert_eq!(Some("document.pdf"), filename.as_deref());
+        }
+        other => panic!("rejection must return the original byte input: {other:?}"),
+    }
     let _ = block_on(shutdown.wait_services_settled()).unwrap();
     let _ = shutdown.stop_services().unwrap();
     let _report = block_on(shutdown.wait_group_shutdown()).unwrap();
