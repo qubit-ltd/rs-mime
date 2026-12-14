@@ -3,7 +3,7 @@
 [![Rust CI](https://github.com/qubit-ltd/rs-mime/actions/workflows/ci.yml/badge.svg)](https://github.com/qubit-ltd/rs-mime/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://qubit-ltd.github.io/rs-mime/coverage-badge.json)](https://qubit-ltd.github.io/rs-mime/coverage/)
 [![Crates.io](https://img.shields.io/crates/v/qubit-mime.svg?color=blue)](https://crates.io/crates/qubit-mime)
-[![Rust](https://img.shields.io/badge/rust-1.94+-blue.svg?logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.100.1+-blue.svg?logo=rust)](https://www.rust-lang.org)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![English Document](https://img.shields.io/badge/Document-English-blue.svg)](README.md)
 
@@ -21,7 +21,7 @@ MIME 类型。它适合文件上传路由和媒体检查场景：默认使用内
 qubit-mime = "^0.22"
 ```
 
-本 crate 要求 Rust 1.94 或更高版本。默认的 `repository` 检测器使用 crate 内置的
+本 crate 要求 Rust 1.100.1 或更高版本。默认的 `repository` 检测器使用 crate 内置的
 MIME 数据库，不依赖外部命令。
 
 ## 快速开始

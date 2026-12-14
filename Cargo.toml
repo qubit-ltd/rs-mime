@@ -2,7 +2,7 @@
 name = "qubit-mime"
 version = "0.22.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-mime"
@@ -35,6 +35,7 @@ doctest = true
 inventory = ["qubit-spi/inventory"]
 
 [dependencies]
+qubit-atomic = { version = "0.19", path = "../rs-atomic" }
 regex = "^1.13"
 roxmltree = "^0.21"
 thiserror = "^2.0"

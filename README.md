@@ -3,7 +3,7 @@
 [![Rust CI](https://github.com/qubit-ltd/rs-mime/actions/workflows/ci.yml/badge.svg)](https://github.com/qubit-ltd/rs-mime/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://qubit-ltd.github.io/rs-mime/coverage-badge.json)](https://qubit-ltd.github.io/rs-mime/coverage/)
 [![Crates.io](https://img.shields.io/crates/v/qubit-mime.svg?color=blue)](https://crates.io/crates/qubit-mime)
-[![Rust](https://img.shields.io/badge/rust-1.94+-blue.svg?logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.100.1+-blue.svg?logo=rust)](https://www.rust-lang.org)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![中文文档](https://img.shields.io/badge/文档-中文版-blue.svg)](README.zh_CN.md)
 
@@ -24,7 +24,7 @@ and [Chinese user guide](doc/user_guide.zh_CN.md) cover the same public behavior
 qubit-mime = "^0.22"
 ```
 
-The crate requires Rust 1.94 or later. The default `repository` detector uses
+The crate requires Rust 1.100.1 or later. The default `repository` detector uses
 the MIME database bundled in the crate and does not require an external command.
 
 ## Quick Start
