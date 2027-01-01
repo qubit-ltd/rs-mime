@@ -3,7 +3,7 @@
 [中文用户手册](user_guide.zh_CN.md) · [README](../README.md) ·
 [API documentation](https://docs.rs/qubit-mime)
 
-This guide targets Rust applications using `qubit-mime` 0.22 to inspect
+This guide targets Rust applications using `qubit-mime` 0.23 to inspect
 uploaded files, filesystem resources, or media streams. It explains the
 supported detection paths and the operational boundaries that callers must
 handle.
@@ -82,7 +82,7 @@ Add the crate to `Cargo.toml`:
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
+qubit-mime = "^0.23"
 ```
 
 `RepositoryMimeDetector::new()` uses the embedded repository and needs no
@@ -93,8 +93,8 @@ The example below uses `Config`; implementing application providers also uses `S
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
-qubit-config = "0.16"
+qubit-mime = "^0.23"
+qubit-config = "^0.17"
 qubit-spi = "0.14"
 ```
 
@@ -173,8 +173,8 @@ guide:
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
-qubit-config = "0.16"
+qubit-mime = "^0.23"
+qubit-config = "^0.17"
 qubit-spi = "0.14"
 ```
 
@@ -348,7 +348,7 @@ Link-time provider discovery is opt-in. An application can enable it with:
 
 ```toml
 [dependencies]
-qubit-mime = { version = "^0.22", features = ["inventory"] }
+qubit-mime = { version = "^0.23", features = ["inventory"] }
 qubit-magika = { version = "0.18", features = ["inventory"] }
 ```
 
@@ -364,7 +364,7 @@ selectors cause inventory construction to fail. With the feature disabled,
 register providers explicitly as shown above.
 
 Registry-based Magika inventory consumption requires published `qubit-mime`
-0.22 and `qubit-magika` 0.18 releases. The independent registry manifest
+0.23 and `qubit-magika` 0.18 releases. The independent registry manifest
 check on 2026-11-24 found `qubit-mime` 0.22.0 unpublished, so this release
 prerequisite was not met at that check. Until the required releases are
 available, use the fixed-source consumer below.
@@ -380,7 +380,7 @@ the dependency pins documented by Magika. A minimal manifest shape is:
 ```toml
 [dependencies]
 qubit-magika = { path = "../rs-magika", default-features = false }
-qubit-mime = { version = "^0.22", path = "../rs-mime", default-features = false }
+qubit-mime = { version = "^0.23", path = "../rs-mime", default-features = false }
 qubit-operation = { version = "^0.3.2", path = "../rs-operation" }
 qubit-spi = "^0.14"
 ort = { version = ">=2.0.0-rc.12,<2.1", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-24"] }

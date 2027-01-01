@@ -983,7 +983,7 @@ mod file_operation_tests {
             output: &mut [u8],
             index: usize,
             count: usize,
-        ) -> Poll<std::io::Result<usize>> {
+        ) -> Poll<Result<usize, qubit_io::TransferError>> {
             let first_read = self.reads.seq_cst().fetch_add(1) == 0;
             let count = count.min(self.bytes.len().saturating_sub(self.offset));
             output[index..index + count].copy_from_slice(&self.bytes[self.offset..self.offset + count]);

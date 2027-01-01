@@ -1419,7 +1419,7 @@ impl qubit_io::AsyncInput for PrefixInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, qubit_io::TransferError>> {
         let read = count
             .min(self.max_read)
             .min(self.content.len().saturating_sub(self.offset));

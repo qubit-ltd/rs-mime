@@ -115,7 +115,7 @@ fn copy_to_temp_file(
         if count == 0 {
             return Ok(());
         }
-        Output::write_fully(writer, &buffer[..count])?;
+        Output::write_fully(writer, &buffer[..count]).map_err(MimeError::Transfer)?;
         copied += count as u64;
     }
 }

@@ -13,6 +13,7 @@ use std::path::Path;
 use qubit_io::Output;
 
 use crate::MimeDetectorCore;
+use crate::MimeError;
 use crate::MimeResult;
 use crate::StreamBasedMimeDetector;
 
@@ -175,7 +176,7 @@ where
 pub(crate) fn with_temp_file<T>(content: &[u8], detect: impl FnOnce(&Path) -> MimeResult<T>) -> MimeResult<T> {
     crate::temp_staging::with_temp_file(
         "MimeDetectorTemp-",
-        |file| Output::write_fully(file, content).map_err(Into::into),
+        |file| Output::write_fully(file, content).map_err(MimeError::Transfer),
         detect,
     )
 }

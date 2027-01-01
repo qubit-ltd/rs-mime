@@ -331,7 +331,7 @@ async fn stage_provider_in(
             // A single AsyncInput read either transfers its returned count or
             // transfers no bytes on error, so dropping the permit rolls back
             // the reservation safely.
-            MimeError::Io(error)
+            MimeError::Transfer(error)
         })?;
         let count_u64 = u64::try_from(count).map_err(|_| MimeError::BudgetExceeded {
             kind: "read",

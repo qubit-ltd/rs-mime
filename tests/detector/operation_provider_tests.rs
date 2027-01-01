@@ -1508,7 +1508,7 @@ impl qubit_io::AsyncInput for SnapshotGateInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, qubit_io::TransferError>> {
         let this = self.get_mut();
         if this.pending_after_first_read && this.offset > 0 && !this.released.load_seq_cst() {
             *this.read_waker.lock().unwrap() = Some(context.waker().clone());
@@ -1518,7 +1518,10 @@ impl qubit_io::AsyncInput for SnapshotGateInput {
             return Poll::Pending;
         }
         if this.error_after_first_read && this.offset > 0 {
-            return Poll::Ready(Err(std::io::Error::other("injected read error after one byte")));
+            return Poll::Ready(Err(qubit_io::TransferError::from_io(
+                std::io::Error::other("injected read error after one byte"),
+                qubit_io::TransferProgress::Exact(1),
+            )));
         }
         if !this.released.load_seq_cst() && !this.pending_after_first_read {
             *this.read_waker.lock().unwrap() = Some(context.waker().clone());

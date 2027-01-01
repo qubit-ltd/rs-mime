@@ -290,7 +290,7 @@ impl MeteredReadSession {
         ensure_active(&self.operation_context)?;
         let count = match &mut self.reader {
             OpenedReader::Sequential(reader) if advance => {
-                reader.read_async(&mut scratch).await.map_err(MimeError::Io)?
+                reader.read_async(&mut scratch).await.map_err(MimeError::Transfer)?
             }
             OpenedReader::Sequential(_) => {
                 return Err(MimeError::InvalidClassifierInput {
@@ -464,14 +464,17 @@ mod tests {
             output: &mut [u8],
             index: usize,
             count: usize,
-        ) -> Poll<std::io::Result<usize>> {
+        ) -> Poll<Result<usize, qubit_io::TransferError>> {
             let this = self.as_mut().get_mut();
             if this.error_first_read {
                 this.error_first_read = false;
                 if count > 0 {
                     output[index] = b'!';
                 }
-                return Poll::Ready(Err(std::io::Error::other("injected partial failure")));
+                return Poll::Ready(Err(qubit_io::TransferError::from_io(
+                    std::io::Error::other("injected partial failure"),
+                    qubit_io::TransferProgress::Exact(0),
+                )));
             }
             if this.pending_first_read {
                 this.pending_first_read = false;

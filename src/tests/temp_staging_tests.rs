@@ -28,7 +28,7 @@ fn test_successful_staging_inspects_and_cleans_temporary_file() {
         "SuccessfulStaging-",
         |file| {
             recorded = Some(file.path().to_path_buf());
-            Output::write_fully(file, b"payload")?;
+            Output::write_fully(file, b"payload").map_err(MimeError::Transfer)?;
             Ok(())
         },
         |path| {
@@ -52,7 +52,7 @@ fn test_failed_staging_cleans_resource_and_skips_inspection() {
         "StagingFailure-",
         |file| {
             recorded = Some(file.path().to_path_buf());
-            Output::write_fully(file, b"partial")?;
+            Output::write_fully(file, b"partial").map_err(MimeError::Transfer)?;
             Err(MimeError::Io(io::Error::from(io::ErrorKind::UnexpectedEof)))
         },
         |_| panic!("failed staging must not invoke inspection"),
@@ -103,7 +103,7 @@ fn test_successful_inspection_reports_cleanup_failure() {
     let error = with_temp_file(
         "CleanupFailure-",
         |file| {
-            Output::write_fully(file, b"payload")?;
+            Output::write_fully(file, b"payload").map_err(MimeError::Transfer)?;
             Ok(())
         },
         |path| {
@@ -131,7 +131,7 @@ fn test_failed_inspection_retains_primary_and_cleanup_context() {
         let error = with_temp_file::<()>(
             "InspectionFailure-",
             |file| {
-                Output::write_fully(file, b"payload")?;
+                Output::write_fully(file, b"payload").map_err(MimeError::Transfer)?;
                 Ok(())
             },
             |path| {

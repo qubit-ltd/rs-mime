@@ -45,6 +45,7 @@ use qubit_fs::spi::SpiFuture;
 use qubit_fs::spi::StatRequest;
 use qubit_fs::spi::StatResponse;
 use qubit_io::AsyncInput;
+use qubit_io::TransferProgress;
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::options::LocalTempFileOptions;
 use qubit_local_files::policy::LocalPrivacyRequirement;
@@ -327,7 +328,7 @@ impl AsyncInput for PendingAsyncInput {
         _output: &mut [u8],
         _index: usize,
         _count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, qubit_io::TransferError>> {
         self.polled.store_seq_cst(true);
         Poll::Pending
     }
@@ -348,10 +349,13 @@ impl AsyncInput for ShortAsyncInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, qubit_io::TransferError>> {
         match self.first_read_fault.take() {
             Some(ReadFault::Error) => {
-                return Poll::Ready(Err(std::io::Error::other("injected provider read error")));
+                return Poll::Ready(Err(qubit_io::TransferError::from_io(
+                    std::io::Error::other("injected provider read error"),
+                    TransferProgress::Exact(0),
+                )));
             }
             Some(ReadFault::OverreportedCount) => return Poll::Ready(Ok(count + 1)),
             None => {}
@@ -560,14 +564,15 @@ fn test_managed_staging_provider_read_faults_roll_back_and_clean_resources() {
         .unwrap();
 
         match block_on(handle.wait_outcome()).unwrap() {
-            qubit_operation::OperationOutcome::Failed(MimeError::Io(error)) => {
-                let expected_kind = match fault {
-                    ReadFault::Error => std::io::ErrorKind::Other,
-                    ReadFault::OverreportedCount => std::io::ErrorKind::InvalidData,
+            qubit_operation::OperationOutcome::Failed(MimeError::Transfer(error)) => {
+                let (expected_kind, expected_progress) = match fault {
+                    ReadFault::Error => (std::io::ErrorKind::Other, TransferProgress::Exact(0)),
+                    ReadFault::OverreportedCount => (std::io::ErrorKind::InvalidData, TransferProgress::AtLeast(0)),
                 };
                 assert_eq!(expected_kind, error.kind());
+                assert_eq!(expected_progress, error.progress());
             }
-            _ => panic!("provider read fault must be reported as I/O failure"),
+            _ => panic!("provider read fault must be reported as a transfer failure"),
         }
         assert_eq!(1, opens.load_seq_cst());
         assert_eq!(0, reads.load_seq_cst());

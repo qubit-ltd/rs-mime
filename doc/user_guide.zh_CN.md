@@ -3,7 +3,7 @@
 [English user guide](user_guide.md) · [README](../README.zh_CN.md) ·
 [API 文档](https://docs.rs/qubit-mime)
 
-本手册面向使用 `qubit-mime` 0.22 检查上传文件、文件系统资源或媒体流的 Rust 应用。
+本手册面向使用 `qubit-mime` 0.23 检查上传文件、文件系统资源或媒体流的 Rust 应用。
 内容覆盖可用的检测入口，以及调用方需要自行处理的运行边界。
 
 ## 手册目标与读者
@@ -66,7 +66,7 @@ fn main() -> qubit_mime::MimeResult<()> {
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
+qubit-mime = "^0.23"
 ```
 
 `RepositoryMimeDetector::new()` 使用内置仓库，不需要外部命令。若要显式选择 Provider，
@@ -76,8 +76,8 @@ qubit-mime = "^0.22"
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
-qubit-config = "0.16"
+qubit-mime = "^0.23"
+qubit-config = "^0.17"
 qubit-spi = "0.14"
 ```
 
@@ -146,8 +146,8 @@ classifier。
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
-qubit-config = "0.16"
+qubit-mime = "^0.23"
+qubit-config = "^0.17"
 qubit-spi = "0.14"
 ```
 
@@ -266,7 +266,7 @@ EOF 时停止。该上限来自 MIME 配置；所选文件名仓库中的 magic 
 
 ```toml
 [dependencies]
-qubit-mime = { version = "^0.22", features = ["inventory"] }
+qubit-mime = { version = "^0.23", features = ["inventory"] }
 qubit-magika = { version = "0.18", features = ["inventory"] }
 ```
 
@@ -278,7 +278,7 @@ crate 通过 `qubit_spi::submit_sync_provider!` 向
 `qubit_mime::classifier::media_stream_classifier_inventory` 下的 `Entry` 提交工厂。
 重复的 selector 会导致 inventory 构建失败。未启用该 feature 时，仍按上文显式注册。
 
-通过 registry 使用 Magika inventory，要求 `qubit-mime` 0.22 和 `qubit-magika` 0.18
+通过 registry 使用 Magika inventory，要求 `qubit-mime` 0.23 和 `qubit-magika` 0.18
 均已发布。2026-11-24 的独立 registry manifest 检查确认 `qubit-mime` 0.22.0
 尚未发布，因此当时还不满足该前提。版本发布齐全前，请使用下方固定源码组合。
 
@@ -293,7 +293,7 @@ crate 通过 `qubit_spi::submit_sync_provider!` 向
 ```toml
 [dependencies]
 qubit-magika = { path = "../rs-magika", default-features = false }
-qubit-mime = { version = "^0.22", path = "../rs-mime", default-features = false }
+qubit-mime = { version = "^0.23", path = "../rs-mime", default-features = false }
 qubit-operation = { version = "^0.3.2", path = "../rs-operation" }
 qubit-spi = "^0.14"
 ort = { version = ">=2.0.0-rc.12,<2.1", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-24"] }

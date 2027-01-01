@@ -537,7 +537,6 @@ impl AsyncMediaStreamClassifierBackend for FfprobeCommandMediaStreamClassifier {
 mod async_operation_tests {
     use std::fs;
     use std::future::Future;
-    use std::io;
     use std::mem;
     use std::path::PathBuf;
     use std::pin::Pin;
@@ -1061,7 +1060,7 @@ mod async_operation_tests {
             output: &mut [u8],
             index: usize,
             count: usize,
-        ) -> Poll<io::Result<usize>> {
+        ) -> Poll<Result<usize, qubit_io::TransferError>> {
             let read = count.min(self.content.len().saturating_sub(self.position));
             output[index..index + read].copy_from_slice(&self.content[self.position..self.position + read]);
             self.position += read;

@@ -137,7 +137,7 @@ impl qubit_io::AsyncInput for PdfInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, qubit_io::TransferError>> {
         let read = count.min(self.bytes.len().saturating_sub(self.position));
         output[index..index + read].copy_from_slice(&self.bytes[self.position..self.position + read]);
         self.position += read;
@@ -568,7 +568,7 @@ impl qubit_io::AsyncInput for NeverWakeInput {
         _output: &mut [u8],
         _index: usize,
         _count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, qubit_io::TransferError>> {
         self.reads.seq_cst().fetch_add(1);
         let mut state = self.control.state.lock().unwrap();
         if state.1 {

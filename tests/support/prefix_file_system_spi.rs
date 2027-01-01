@@ -171,8 +171,14 @@ struct PrefixReader {
 impl Input for PrefixReader {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> std::io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> Result<usize, qubit_io::TransferError> {
         self.requested_read_bytes.relaxed().fetch_add(count);
         std::io::Read::read(&mut self.inner, &mut output[index..index + count])
+            .map_err(|error| qubit_io::TransferError::from_io(error, qubit_io::TransferProgress::Exact(0)))
     }
 }

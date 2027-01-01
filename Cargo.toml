@@ -1,13 +1,12 @@
 [package]
 name = "qubit-mime"
-version = "0.22.0"
+version = "0.23.0"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-mime"
 description = "MIME type detection utilities for Rust based on filename glob rules and content magic"
-homepage = "https://github.com/qubit-ltd/rs-mime"
 documentation = "https://docs.rs/qubit-mime"
 readme = "README.md"
 keywords = ["mime", "detection", "media-type", "file", "qubit"]
@@ -35,27 +34,27 @@ doctest = true
 inventory = ["qubit-spi/inventory"]
 
 [dependencies]
-qubit-atomic = { version = "0.19", path = "../rs-atomic" }
+qubit-atomic = { version = "^0.19" }
 regex = "^1.13"
 roxmltree = "^0.21"
 thiserror = "^2.0"
 
-qubit-io = ">=0.19.6,<0.20.0"
-qubit-operation = { version = ">=0.3.2,<0.4.0", path = "../rs-operation" }
+qubit-io = "^0.21"
+qubit-operation = { version = "^0.5" }
 
-qubit-fs = { version = "^0.4", path = "../rs-fs", default-features = false, features = ["async"] }
+qubit-fs = { version = "^0.6", default-features = false, features = ["async"] }
 
-qubit-codec-misc = "^0.8"
-qubit-command = { version = "^0.11" }
-qubit-config = { version = "^0.16", path = "../rs-config" }
-qubit-datatype = { version = "^0.16", path = "../rs-datatype", default-features = false, features = ["converter"] }
-qubit-local-files = { version = "^0.6", path = "../rs-local-files" }
-qubit-spi = "^0.14"
+qubit-codec-misc = "^0.9"
+qubit-command = { version = "^0.13" }
+qubit-config = { version = "^0.18" }
+qubit-datatype = { version = "^0.18", default-features = false, features = ["converter"] }
+qubit-local-files = { version = "^0.7" }
+qubit-spi = "^0.16"
 
 
 [dev-dependencies]
-qubit-fs-local = { version = "^0.12", path = "../rs-fs-local" }
-qubit-local-files = { version = "^0.6", path = "../rs-local-files", features = ["test-support"] }
+qubit-fs-local = { version = "^0.13" }
+qubit-local-files = { version = "^0.7", features = ["test-support"] }
 
 
 [lints.rust]

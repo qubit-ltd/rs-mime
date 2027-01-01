@@ -206,7 +206,7 @@ impl AsyncInput for MemoryAsyncInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, qubit_io::TransferError>> {
         let available = self.bytes.len().saturating_sub(self.position);
         let read = count.min(available);
         output[index..index + read].copy_from_slice(&self.bytes[self.position..self.position + read]);

@@ -171,6 +171,7 @@ mod managed_command_executor_tests {
     use crate::command_execution::MimeCommandOutput;
     use crate::command_execution::MimeExecutionWorker;
     use crate::detector::MimeDetectorRegistry;
+    use crate::detector::MimeExecutionDispatchFailure;
     use crate::detector::MimeExecutionPort;
     use crate::detector::MimeExecutionServices;
     use crate::detector::MimeRuntime;
@@ -347,10 +348,35 @@ mod managed_command_executor_tests {
         }
     }
 
+    #[derive(Debug)]
+    struct NotifyCommandDispatch {
+        worker_port: Arc<FixedMimeExecutionPort>,
+        command_queued: mpsc::Sender<()>,
+    }
+
+    impl MimeExecutionPort for NotifyCommandDispatch {
+        fn prepare(&self) -> Result<(), MimeError> {
+            self.worker_port.prepare()
+        }
+
+        fn try_dispatch_with_status(
+            &self,
+            job: Box<dyn FnOnce() + Send + 'static>,
+        ) -> Result<(), MimeExecutionDispatchFailure> {
+            self.worker_port.try_dispatch_with_status(job)?;
+            let _ = self.command_queued.send(());
+            Ok(())
+        }
+
+        fn shutdown(&self) -> Result<(), MimeError> {
+            self.worker_port.shutdown()
+        }
+    }
+
     #[test]
     fn test_timeout_outcome_keeps_accepted_queued_command_owner_until_worker_returns() {
-        use qubit_operation::OperationOutcome;
         use qubit_operation::StopReason;
+        use qubit_operation::StopRequestStatus;
 
         let manager = OperationManager::new(Default::default()).unwrap();
         let group = manager.group(GroupOptions { capacity: 4 }).unwrap();
@@ -359,20 +385,21 @@ mod managed_command_executor_tests {
         let services = Arc::new(MimeExecutionServices::new(manager, group.clone(), execution_port, 128).unwrap());
         services.prepare().unwrap();
 
-        let worker = MimeExecutionWorker::new(worker_port.clone());
-
         let operation_options = OperationOptions::default();
         let budget = services.staging_budget();
         let limits = ManagedStagingLimits {
             max_bytes: 64,
             budget: budget.clone(),
-            worker: worker.clone(),
+            worker: MimeExecutionWorker::new(worker_port.clone()),
         };
         let read_tree = services.new_read_tree(64);
-        let executor = ManagedCommandExecutor::new(worker);
+        let (command_queued_tx, command_queued_rx) = mpsc::channel();
+        let executor = ManagedCommandExecutor::new(MimeExecutionWorker::new(Arc::new(NotifyCommandDispatch {
+            worker_port: worker_port.clone(),
+            command_queued: command_queued_tx,
+        })));
         let runtime_group = group.clone();
         let (staged_path_tx, staged_path_rx) = mpsc::channel();
-        let (child_pending_tx, child_pending_rx) = mpsc::channel();
         let (allow_command_tx, allow_command_rx) = mpsc::channel();
         let payload = b"queued command retains staged owner".to_vec();
         let expected_bytes = payload.len() as u64;
@@ -391,18 +418,18 @@ mod managed_command_executor_tests {
                 Command::new("must-not-start-after-timeout"),
                 runtime_group,
             );
-            let mut command_future = Box::pin(executor.run_in(&scope, request, staged));
-            let mut pending_notified = false;
-            let result = std::future::poll_fn(|cx| {
-                let result = command_future.as_mut().poll(cx);
-                if result.is_pending() && !pending_notified {
-                    pending_notified = true;
-                    child_pending_tx.send(()).unwrap();
+            let context = scope.context();
+            let mut stop = Box::pin(context.stop_requested());
+            let mut command_future = executor.run_in(&scope, request, staged);
+            std::future::poll_fn(|cx| {
+                // Finish the parent body on stop so its outcome can be
+                // published while the accepted worker job still owns the input.
+                if stop.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(Ok(()));
                 }
-                result
+                command_future.as_mut().poll(cx).map(|result| result.map(|_| ()))
             })
-            .await;
-            Ok::<_, MimeError>(result)
+            .await
         }))
         .unwrap();
 
@@ -415,7 +442,7 @@ mod managed_command_executor_tests {
             worker_port
                 .try_dispatch(Box::new(move || {
                     blocker_started_tx.send(()).unwrap();
-                    release_blocker_rx.recv().unwrap();
+                    let _ = release_blocker_rx.recv();
                 }))
                 .is_ok()
         );
@@ -423,7 +450,7 @@ mod managed_command_executor_tests {
             .recv_timeout(Duration::from_secs(2))
             .expect("controlled worker should be occupied after staging completes");
         allow_command_tx.send(()).unwrap();
-        child_pending_rx
+        command_queued_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("managed command should be accepted and wait behind the blocker");
         assert!(
@@ -432,9 +459,11 @@ mod managed_command_executor_tests {
         );
         assert_eq!(expected_bytes, budget.used_bytes());
 
-        let _ = operation.request_stop(StopReason::Timeout);
+        assert_eq!(StopRequestStatus::Accepted, operation.request_stop(StopReason::Timeout));
         assert!(matches!(
-            block_on(operation.wait_outcome()).unwrap(),
+            block_on_timeout(operation.wait_outcome(), Duration::from_secs(2))
+                .expect("timeout outcome should arrive before the queued job runs")
+                .unwrap(),
             OperationOutcome::Stopped(report) if report.reason == StopReason::Timeout
         ));
 
@@ -452,15 +481,19 @@ mod managed_command_executor_tests {
         assert_eq!(expected_bytes, budget.used_bytes(), "the staging lease remains held");
 
         release_blocker_tx.send(()).unwrap();
-        let settled = block_on(settlement);
+        let settled = block_on_timeout(settlement, Duration::from_secs(2)).expect("worker return should settle");
         assert!(settled.all_released());
         assert!(!staged_path.exists(), "worker return allows staged-file cleanup");
         assert_eq!(0, budget.used_bytes(), "settlement releases the staging lease");
 
         let shutdown = services.shutdown();
-        let _ = block_on(shutdown.wait_services_settled()).unwrap();
+        let _ = block_on_timeout(shutdown.wait_services_settled(), Duration::from_secs(2))
+            .expect("execution services should settle")
+            .unwrap();
         let _ = shutdown.stop_services().unwrap();
-        let _ = block_on(shutdown.wait_group_shutdown()).unwrap();
+        let _ = block_on_timeout(shutdown.wait_group_shutdown(), Duration::from_secs(2))
+            .expect("operation group should shut down")
+            .unwrap();
     }
 
     #[test]

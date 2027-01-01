@@ -10,6 +10,7 @@
 use qubit_command::CommandError;
 use qubit_config::ConfigError;
 use qubit_fs::FsError;
+use qubit_io::TransferError;
 use qubit_local_files::LocalFileError;
 use qubit_operation::AdmissionError;
 use qubit_operation::ChildFailureSummary;
@@ -362,6 +363,14 @@ pub enum MimeError {
         /// The underlying I/O error.
         #[from]
         std::io::Error,
+    ),
+
+    /// A stream transfer failed and its confirmed progress must be retained.
+    #[error("stream transfer error: {0}")]
+    Transfer(
+        /// Structured transfer failure, including confirmed byte progress.
+        #[from]
+        TransferError,
     ),
 
     /// Staging or backend inspection failed and temporary cleanup also failed.

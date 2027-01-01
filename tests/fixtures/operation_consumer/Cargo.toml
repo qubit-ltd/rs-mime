@@ -6,11 +6,11 @@ rust-version = "1.100.1"
 publish = false
 
 [dependencies]
-qubit-fs = { version = "^0.4.0", path = "../../../../rs-fs", default-features = false, features = ["async"] }
-qubit-io = ">=0.19.6,<0.20.0"
-qubit-mime = { path = "../../.." }
-qubit-spi = "^0.14.3"
-qubit-operation = { version = ">=0.3.2,<0.4.0", path = "../../../../rs-operation" }
+qubit-fs = { version = "^0.6", default-features = false, features = ["async"] }
+qubit-io = "^0.21"
+qubit-mime = { path = "../../.."}
+qubit-spi = "^0.16"
+qubit-operation = { version = "^0.5" }
 
 [workspace.metadata.rs-infra]
 verify-path-dependency-branches = true

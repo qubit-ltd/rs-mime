@@ -21,7 +21,7 @@ and [Chinese user guide](doc/user_guide.zh_CN.md) cover the same public behavior
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
+qubit-mime = "^0.23"
 ```
 
 The crate requires Rust 1.100.1 or later. The default `repository` detector uses
@@ -251,8 +251,8 @@ The example below uses `Config`; applications that also implement custom provide
 
 ```toml
 [dependencies]
-qubit-mime = "^0.22"
-qubit-config = "0.16"
+qubit-mime = "^0.23"
+qubit-config = "^0.17"
 qubit-spi = "0.14"
 ```
 
