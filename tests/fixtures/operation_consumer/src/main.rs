@@ -14,6 +14,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_io::TransferError;
 use qubit_mime::AsyncMimeDetectorBackend;
 use qubit_mime::AsyncMimeDetectorProvider;
 use qubit_mime::BorrowedMimeInput;
@@ -237,7 +238,7 @@ impl qubit_io::AsyncInput for MemoryInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<Result<usize, TransferError>> {
         let this = self.get_mut();
         let length = count.min(this.bytes.len().saturating_sub(this.offset));
         output[index..index + length].copy_from_slice(&this.bytes[this.offset..this.offset + length]);
