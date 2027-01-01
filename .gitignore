@@ -113,3 +113,5 @@ external/
 /public/
 /pages-artifact.tar.gz
 __pycache__/
+
+/sandbox-*/
